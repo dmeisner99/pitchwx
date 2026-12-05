@@ -21,7 +21,13 @@ def load_dev_parks() -> pd.DataFrame:
         return pd.read_csv(f)
 
 
+# Statcast relabels the Athletics as "ATH" in every season, including their
+# Oakland years.
+ALIASES = {("ATH", season): "OAK" for season in range(2015, 2025)}
+
+
 def park_for(home_team: str, season: int) -> pd.Series:
+    home_team = ALIASES.get((home_team, season), home_team)
     parks = load_parks()
     hit = parks[(parks["home_team"] == home_team)
                 & (parks["first_season"] <= season) & (parks["last_season"] >= season)]

@@ -20,3 +20,8 @@ def test_dev_parks_keep_outside_air():
     for _, row in load_dev_parks().iterrows():
         season = int(str(row["seasons"]).split("-")[0])
         assert park_for(row["home_team"], season)["roof"] in {"open", "umbrella"}, row["park"]
+
+
+def test_athletics_label_in_oakland_years():
+    assert park_for("ATH", 2023)["park"] == "Oakland Coliseum"
+    assert park_for("ATH", 2025)["park"] == "Sutter Health Park"
