@@ -1,0 +1,66 @@
+"""Per-game details from the MLB Stats API live feed.
+
+The feed fills three gaps that Statcast leaves:
+- a timestamp for every pitch (playEvents[*].startTime)
+- the field's orientation and elevation (venue.location.azimuthAngle / elevation)
+- whether a retractable roof was open or closed (weather.condition)
+
+Usage is subject to MLB's terms (see gdx.mlb.com/components/copyright.txt);
+cache locally, don't redistribute.
+"""
+
+from __future__ import annotations
+
+import pandas as pd
+import requests
+
+FEED_URL = "https://statsapi.mlb.com/api/v1.1/game/{pk}/feed/live"
+CLOSED_CONDITIONS = {"roof closed", "dome"}
+
+
+def fetch_feed(game_pk: int, timeout: int = 60) -> dict:
+    resp = requests.get(FEED_URL.format(pk=game_pk), timeout=timeout)
+    resp.raise_for_status()
+    return resp.json()
+
+
+def game_context(feed: dict) -> dict:
+    """Venue geometry, roof state and the official game-time weather line."""
+    gd = feed.get("gameData", {})
+    venue = gd.get("venue", {})
+    loc = venue.get("location", {})
+    field = venue.get("fieldInfo", {})
+    wx = gd.get("weather", {})
+    condition = (wx.get("condition") or "").strip()
+    return {
+        "game_pk": gd.get("game", {}).get("pk"),
+        "venue_id": venue.get("id"),
+        "venue_name": venue.get("name"),
+        "cf_bearing_deg": loc.get("azimuthAngle"),
+        "venue_elevation_ft": loc.get("elevation"),
+        "roof_type": field.get("roofType"),
+        "weather_condition": condition,
+        "weather_temp_f": pd.to_numeric(wx.get("temp"), errors="coerce"),
+        "weather_wind": wx.get("wind"),
+        "roof_closed": condition.lower() in CLOSED_CONDITIONS,
+    }
+
+
+def pitch_times(feed: dict) -> pd.DataFrame:
+    """One row per pitch, keyed to Statcast's (at_bat_number, pitch_number)."""
+    pk = feed.get("gameData", {}).get("game", {}).get("pk")
+    rows = []
+    for play in feed.get("liveData", {}).get("plays", {}).get("allPlays", []):
+        ab = play.get("about", {}).get("atBatIndex")
+        if ab is None:
+            continue
+        for ev in play.get("playEvents", []):
+            if ev.get("isPitch") and ev.get("startTime"):
+                rows.append({
+                    "game_pk": pk,
+                    "at_bat_number": ab + 1,  # Statcast counts from 1
+                    "pitch_number": ev.get("pitchNumber"),
+                    "pitch_time_utc": pd.Timestamp(ev["startTime"]),
+                })
+    return pd.DataFrame(rows, columns=["game_pk", "at_bat_number", "pitch_number",
+                                       "pitch_time_utc"])

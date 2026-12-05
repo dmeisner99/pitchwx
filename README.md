@@ -28,6 +28,10 @@ Models are built first on open-air parks with a high-quality airport station nea
 | High altitude | Coors Field | KBKF |
 | Gulf subtropical | Steinbrenner Field (2025) | KTPA |
 | Plains continental | Kauffman Stadium | KMKC |
+| Northeast coastal (Bronx) | Yankee Stadium | KLGA |
+| Pacific Northwest marine | T-Mobile Park | KBFI |
+
+Yankee Stadium and T-Mobile Park are the featured case studies. T-Mobile Park's roof covers the field but doesn't enclose the park, so the air is the same with the roof open or closed while the wind is blocked when it's closed: a natural experiment for separating density from wind.
 
 Station distances and park elevations are approximate and should be verified before results are published. Coors Field's nearest good station is the farthest away of the set, so it's the first park where an on-site instrument would pay off.
 
@@ -42,6 +46,10 @@ pytest -q
 # Case study: Domingo Germán's 2023 curveball vs. air density, including his
 # June 28 perfect game in Oakland. Downloads data on first run.
 python scripts/german_case_study.py
+
+# Park case studies: every pitch at one park vs. that night's air density.
+python scripts/park_case_study.py --team NYY --seasons 2023 2024 2025
+python scripts/park_case_study.py --team SEA --seasons 2023 2024 2025
 ```
 
 ## Data policy
@@ -52,18 +60,18 @@ This repository contains **code only**. MLB's terms of use allow Statcast and ot
 
 ```
 src/pitchwx/
-  ingest/     statcast.py, schedule.py (MLB Stats API), metar.py (IEM)
+  ingest/     statcast.py, schedule.py and gamefeed.py (MLB Stats API), metar.py (IEM)
   weather/    density.py, wind.py, observations.py, join.py
   data/       parks.csv, dev_parks.csv
   parks.py
-scripts/      german_case_study.py
+scripts/      german_case_study.py, park_case_study.py
 tests/
 ```
 
 ## Roadmap
 
 - [x] Air density and field-relative wind from METARs or on-site instruments
-- [x] Pitch-to-weather join
+- [x] Pitch-to-weather join, with per-pitch timestamps, field orientation and roof state from the MLB game feed
 - [ ] League-wide sensitivity study across the development parks
 - [ ] Matchup, fatigue and win-probability models
 - [ ] Bullpen engine and 2023–2025 decision replay
