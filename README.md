@@ -47,6 +47,10 @@ pytest -q
 # June 28 perfect game in Oakland. Downloads data on first run.
 python scripts/german_case_study.py
 
+# Reproduce the white paper's two-park results from your own data pull
+# (see the data files listed at the top of the script).
+python scripts/two_park_analysis.py --data data_out --out outputs
+
 # Park case studies: every pitch at one park vs. that night's air density.
 python scripts/park_case_study.py --team NYY --seasons 2023 2024 2025
 python scripts/park_case_study.py --team SEA --seasons 2023 2024 2025
@@ -67,8 +71,9 @@ src/pitchwx/
   ingest/     statcast.py, schedule.py and gamefeed.py (MLB Stats API), metar.py (IEM)
   weather/    density.py, wind.py, observations.py, join.py
   data/       parks.csv, dev_parks.csv
+  analysis.py   movement-vs-density statistics (clustered OLS, pooling)
   parks.py
-scripts/      german_case_study.py, park_case_study.py
+scripts/      german_case_study.py, park_case_study.py, two_park_analysis.py, fetch_game_details.py
 tests/
 ```
 
@@ -76,6 +81,8 @@ tests/
 
 - [x] Air density and field-relative wind from METARs or on-site instruments
 - [x] Pitch-to-weather join, with per-pitch timestamps, field orientation and roof state from the MLB game feed
+- [x] Two-park study: Yankee Stadium and T-Mobile Park, 2023–2026
+- [ ] Coors check and Citi Field cross-check
 - [ ] League-wide sensitivity study across the development parks
 - [ ] Matchup, fatigue and win-probability models
 - [ ] Bullpen engine and 2023–2025 decision replay
