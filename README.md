@@ -47,9 +47,11 @@ pytest -q
 # June 28 perfect game in Oakland. Downloads data on first run.
 python scripts/german_case_study.py
 
-# Reproduce the white paper's two-park results from your own data pull
-# (see the data files listed at the top of the script).
-python scripts/two_park_analysis.py --data data_out --out outputs
+# Reproduce the white paper's results from your own data pull
+# (see the data files listed at the top of each script).
+python scripts/three_park_analysis.py --data data_out --out outputs  # main results
+python scripts/coors_check.py --data data_out --out outputs          # Coors vs. road
+python scripts/two_park_analysis.py --data data_out --out outputs    # earlier version
 
 # Park case studies: every pitch at one park vs. that night's air density.
 python scripts/park_case_study.py --team NYY --seasons 2023 2024 2025
@@ -71,9 +73,10 @@ src/pitchwx/
   ingest/     statcast.py, schedule.py and gamefeed.py (MLB Stats API), metar.py (IEM)
   weather/    density.py, wind.py, observations.py, join.py
   data/       parks.csv, dev_parks.csv
-  analysis.py   movement-vs-density statistics (clustered OLS, pooling)
+  analysis.py   movement-vs-density statistics (baselines, clustered OLS, pooling)
   parks.py
-scripts/      german_case_study.py, park_case_study.py, two_park_analysis.py, fetch_game_details.py
+scripts/      three_park_analysis.py, coors_check.py, two_park_analysis.py,
+              german_case_study.py, park_case_study.py, fetch_game_details.py
 tests/
 ```
 

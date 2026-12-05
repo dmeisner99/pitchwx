@@ -1,10 +1,11 @@
 """Statistics used in the white paper: movement vs. air density.
 
 Each pitch's movement is expressed relative to the same pitcher's average for
-that pitch type, park and season, so the pitcher's own arsenal is the
-baseline. Air density is expressed relative to the park-season average.
-Physics predicts a slope near 1.0 (1% denser air, 1% more spin-induced
-movement).
+that pitch type and park, so the pitcher's own arsenal is the baseline. The
+paper's main model uses same-month averages (add_month_deviations), because
+pitch shapes drift during a season; full-season averages (add_deviations) are
+kept for comparison. Physics predicts a slope near 1.0 (1% denser air, 1%
+more spin-induced movement).
 """
 
 from __future__ import annotations
@@ -38,6 +39,45 @@ def add_deviations(df: pd.DataFrame) -> pd.DataFrame:
     df["velo_dev"] = df["release_speed"] - g["release_speed"].transform("mean")
     rho_mean = df.groupby("season")["air_density"].transform("mean")
     df["density_pct"] = (df["air_density"] / rho_mean - 1) * 100
+    return df
+
+
+MONTH_KEY = ["pitcher", "pitch_type", "season", "month"]
+
+
+def add_month_deviations(df: pd.DataFrame, min_pitches: int = 20) -> pd.DataFrame:
+    """Deviations from the pitcher's same-month average for that pitch type.
+
+    Adds move_pct, density_pct, spin_dev and velo_dev (same names as add_deviations,
+    so the fitting code is shared) and drops groups with fewer than min_pitches.
+    """
+    df = df.copy()
+    df["month"] = pd.to_datetime(df["game_date"]).dt.month
+    if "movement_in" not in df:
+        df["movement_in"] = np.hypot(df["pfx_x"], df["pfx_z"]) * 12.0
+    df = df[df.groupby(MONTH_KEY)["movement_in"].transform("size") >= min_pitches].copy()
+    g = df.groupby(MONTH_KEY)
+    df["move_pct"] = (df["movement_in"] / g["movement_in"].transform("mean") - 1) * 100
+    df["density_pct"] = (df["air_density"] / g["air_density"].transform("mean") - 1) * 100
+    df["spin_dev"] = (df["release_spin_rate"] - g["release_spin_rate"].transform("mean")) / 100
+    df["velo_dev"] = df["release_speed"] - g["release_speed"].transform("mean")
+    return df
+
+
+SWING_DESCRIPTIONS = {"swinging_strike", "swinging_strike_blocked", "foul", "foul_tip",
+                      "hit_into_play", "foul_bunt", "missed_bunt", "bunt_foul_tip"}
+WHIFF_DESCRIPTIONS = {"swinging_strike", "swinging_strike_blocked", "missed_bunt"}
+CSW_DESCRIPTIONS = {"called_strike", "swinging_strike", "swinging_strike_blocked"}
+
+
+def add_outcomes(df: pd.DataFrame) -> pd.DataFrame:
+    """Whiff % per swing (NaN when no swing), CSW % per pitch, pitcher run value per 100."""
+    df = df.copy()
+    desc = df["description"].fillna("")
+    whiff = desc.isin(WHIFF_DESCRIPTIONS).astype(float) * 100
+    df["whiff"] = whiff.where(desc.isin(SWING_DESCRIPTIONS))
+    df["csw"] = desc.isin(CSW_DESCRIPTIONS).astype(float) * 100
+    df["rv"] = -df["delta_run_exp"] * 100
     return df
 
 

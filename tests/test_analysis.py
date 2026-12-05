@@ -2,7 +2,14 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from pitchwx.analysis import add_deviations, clustered_ols, filter_pitches, inverse_variance_pool
+from pitchwx.analysis import (
+    add_deviations,
+    add_month_deviations,
+    add_outcomes,
+    clustered_ols,
+    filter_pitches,
+    inverse_variance_pool,
+)
 
 
 def _synthetic(slope=1.0, games=200, seed=0):
@@ -38,3 +45,36 @@ def test_inverse_variance_pool():
     est, se = inverse_variance_pool([0.74, 0.67], [0.07, 0.06])
     assert 0.67 < est < 0.74
     assert se < 0.06
+
+
+def test_month_deviations_use_same_month_average():
+    rows = []
+    for month, move, rho in [(4, 1.0, 1.25), (8, 1.5, 1.15)]:
+        for i in range(20):
+            rows.append({"pitcher": 1, "pitch_type": "FF", "season": 2025,
+                         "game_date": f"2025-{month:02d}-10", "pfx_x": 0.0,
+                         "pfx_z": move * (1.1 if i % 2 else 0.9), "air_density": rho,
+                         "release_spin_rate": 2400.0, "release_speed": 94.0})
+    d = add_month_deviations(pd.DataFrame(rows))
+    # each month is centred on its own mean, so the April/August shape change drops out
+    assert d.groupby("month")["move_pct"].mean().abs().max() < 1e-9
+    assert set(d["move_pct"].round(6)) == {-10.0, 10.0}
+    assert (d["density_pct"] == 0).all()
+
+
+def test_month_deviations_drop_thin_months():
+    base = {"pitcher": 1, "pitch_type": "SL", "season": 2025, "pfx_x": 0.5, "pfx_z": 0.1,
+            "air_density": 1.2, "release_spin_rate": 2500.0, "release_speed": 85.0}
+    df = pd.DataFrame([{**base, "game_date": "2025-05-01"}] * 25
+                      + [{**base, "game_date": "2025-06-01"}] * 5)
+    assert set(add_month_deviations(df)["month"]) == {5}
+
+
+def test_outcomes():
+    df = pd.DataFrame({"description": ["swinging_strike", "foul", "ball", "called_strike"],
+                       "delta_run_exp": [-0.05, -0.03, 0.04, -0.06]})
+    out = add_outcomes(df)
+    assert out["whiff"].tolist()[:2] == [100.0, 0.0]
+    assert out["whiff"].isna().tolist() == [False, False, True, True]
+    assert out["csw"].tolist() == [100.0, 0.0, 0.0, 100.0]
+    assert out["rv"].round(6).tolist() == [5.0, 3.0, -4.0, 6.0]
