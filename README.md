@@ -52,6 +52,10 @@ python scripts/park_case_study.py --team NYY --seasons 2023 2024 2025
 python scripts/park_case_study.py --team SEA --seasons 2023 2024 2025
 ```
 
+### Google Colab
+
+[`notebooks/fetch_game_details_colab.ipynb`](notebooks/fetch_game_details_colab.ipynb) fetches first-pitch times, field orientation and roof state for the games in your pitch CSVs. Open it in Colab from GitHub (File > Open notebook > GitHub, then search `dmeisner99/pitchwx`).
+
 ## Data policy
 
 This repository contains **code only**. MLB's terms of use allow Statcast and other MLB site content to be stored for personal, non-commercial use and prohibit redistribution. pitchwx downloads that data to your machine with [pybaseball](https://github.com/jldbc/pybaseball), and `/data/` is git-ignored. Weather observations come from the U.S. National Weather Service via the [Iowa Environmental Mesonet](https://mesonet.agron.iastate.edu/request/download.phtml).
