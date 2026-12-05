@@ -77,7 +77,8 @@ src/pitchwx/
   data/       parks.csv, dev_parks.csv
   analysis.py   movement-vs-density statistics (baselines, clustered OLS, pooling)
   parks.py
-scripts/      three_park_analysis.py, coors_check.py, reliever_sensitivity.py, two_park_analysis.py,
+scripts/      three_park_analysis.py, coors_check.py, reliever_sensitivity.py,
+              reliever_sensitivity_home.py, two_park_analysis.py,
               german_case_study.py, park_case_study.py, fetch_game_details.py
 tests/
 ```
