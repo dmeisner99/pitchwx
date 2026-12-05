@@ -18,8 +18,9 @@ def test_standard_atmosphere_density():
     assert air_density(15.0, -80.0, 1013.25) == pytest.approx(1.225, abs=0.001)
 
 
-def test_altimeter_at_sea_level_is_unchanged():
-    assert station_pressure_hpa(29.92, 0.0) == pytest.approx(29.92 * 33.8639, rel=1e-6)
+def test_altimeter_at_sea_level_adds_nws_offset():
+    # NWS formula: at sea level, station pressure = altimeter setting + 0.3 hPa
+    assert station_pressure_hpa(29.92, 0.0) == pytest.approx(29.92 * 33.8639 + 0.3, rel=1e-9)
 
 
 def test_koak_during_german_perfect_game():

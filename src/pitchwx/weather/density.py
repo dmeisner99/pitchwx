@@ -21,16 +21,27 @@ def f_to_c(temp_f):
     return (np.asarray(temp_f, dtype=float) - 32.0) * 5.0 / 9.0
 
 
+NWS_EXPONENT = 0.190284
+NWS_K = 1013.25**NWS_EXPONENT * 0.0065 / 288  # about 8.4229e-5 per meter
+
+
 def station_pressure_hpa(altimeter_inhg, elevation_m):
     """Convert an altimeter setting to pressure at a given elevation.
 
     METARs report the altimeter setting (pressure reduced to sea level using a
     standard atmosphere). This reverses that reduction for the ballpark's own
-    elevation, using the National Weather Service formula.
+    elevation by inverting the National Weather Service altimeter-setting formula
+    (NWS El Paso, "Altimeter setting"):
+
+        A = (P - 0.3) * [1 + (1013.25**n * 0.0065 / 288) * h / (P - 0.3)**n] ** (1/n)
+
+    with P and A in hPa (mb), h in meters and n = 0.190284. Solving for P:
+
+        P = (A**n - k * h) ** (1/n) + 0.3,   k = 1013.25**n * 0.0065 / 288
     """
     a_hpa = np.asarray(altimeter_inhg, dtype=float) * INHG_TO_HPA
     h = np.asarray(elevation_m, dtype=float)
-    return (a_hpa**0.190263 - 8.417286e-5 * h) ** (1.0 / 0.190263)
+    return (a_hpa**NWS_EXPONENT - NWS_K * h) ** (1.0 / NWS_EXPONENT) + 0.3
 
 
 def vapor_pressure_hpa(dewpoint_c):
