@@ -5,10 +5,13 @@ both at Coors and on the road), movement at Coors is compared with the pitcher's
 own road average, adjusting for spin and velocity with coefficients fitted on
 road games. Sensitivity = movement change / air-density change (1.0 = physics).
 
-Seasons are combined per pitcher by inverse-variance weighting. For each pitch
-type the script then tests whether relievers differ more than noise allows
-(Cochran's Q, DerSimonian-Laird between-pitcher SD) and shrinks each estimate
-toward the pitch-type mean (empirical Bayes). Finally it checks whether a
+Game-clustered standard errors are too small with this few games per reliever,
+so they are calibrated with a placebo: the Coors label is shuffled among each
+reliever's games (true effect zero) and the spread of the shuffled estimates
+sets how much to inflate the standard errors, per pitch type. The same
+shuffles give a permutation p-value for "relievers differ". Seasons are then
+combined per pitcher by inverse-variance weighting, each estimate is shrunk
+toward the pitch-type mean (empirical Bayes), and the script checks whether a
 reliever's sensitivity repeats from one season to the next.
 
 Inputs: as for coors_check.py (in --data).
@@ -33,6 +36,38 @@ from pitchwx.analysis import PITCH_GROUPS, clustered_ols, inverse_variance_pool
 
 MIN_GAMES = 5
 RELIEF_SHARE = 0.8
+N_PERMUTATIONS = 200
+
+
+def cochran_q(est: pd.Series, se: pd.Series) -> float:
+    w = 1 / se**2
+    return float(np.sum(w * (est - np.sum(w * est) / w.sum()) ** 2))
+
+
+def permutation_calibration(groups: dict, fit, shuffle, n_perm: int, seed: int = 7) -> pd.DataFrame:
+    """Shuffle the weather across each group's games; compare Q with the shuffled Qs.
+
+    groups: {(pitch, pitcher, season): DataFrame}. fit(df) -> (estimate, se) on a scale
+    where the shuffled truth is zero. Returns per pitch type: observed Q, mean shuffled
+    Q, permutation p-value and the factor by which to inflate standard errors.
+    """
+    rng = np.random.default_rng(seed)
+    obs = pd.DataFrame([(k[0], *fit(s)) for k, s in groups.items()], columns=["pitch", "est", "se"])
+    q_obs = {p: cochran_q(s["est"], s["se"]) for p, s in obs.groupby("pitch")}
+    null = {p: [] for p in q_obs}
+    for _ in range(n_perm):
+        sh = pd.DataFrame([(k[0], *fit(shuffle(s, rng))) for k, s in groups.items()],
+                          columns=["pitch", "est", "se"])
+        for p, s in sh.groupby("pitch"):
+            null[p].append(cochran_q(s["est"], s["se"]))
+    rows = []
+    for p, q in q_obs.items():
+        df = int((obs["pitch"] == p).sum()) - 1
+        qn = np.asarray(null[p])
+        rows.append({"pitch": p, "Q": q, "Q_shuffled": qn.mean(),
+                     "p_perm": (1 + np.sum(qn >= q)) / (1 + n_perm),
+                     "se_inflation": max(1.0, np.sqrt(qn.mean() / df)) if df > 0 else 1.0})
+    return pd.DataFrame(rows)
 
 
 def relief_pitches(p: pd.DataFrame) -> pd.DataFrame:
@@ -44,28 +79,46 @@ def relief_pitches(p: pd.DataFrame) -> pd.DataFrame:
     return p[p["relief"] & p["pitcher"].map(share >= RELIEF_SHARE)]
 
 
-def by_season(d: pd.DataFrame) -> pd.DataFrame:
+def coors_groups(d: pd.DataFrame) -> dict:
+    """Spin/velo-adjusted movement, split by pitch type, reliever and season."""
     group = {t: name for name, types in PITCH_GROUPS for t in types}
     d = d.assign(pitch=d["pitch_type"].map(group), coors_i=d["coors"].astype(float))
     d = d[d["pitch"].notna()]
-    rows = []
+    out = {}
     for pitch, g in d.groupby("pitch"):
         b = clustered_ols(g[~g["coors"]], ["density_pct", "spin_dev", "velo_dev"])["coef"]
         g = g.assign(adj=g["move_pct"] - b["spin_dev"] * g["spin_dev"]
                      - b["velo_dev"] * g["velo_dev"])
         for (pid, season), s in g.groupby(["pitcher", "season"]):
-            home, road = s[s["coors"]], s[~s["coors"]]
-            if home["game_pk"].nunique() < MIN_GAMES or road["game_pk"].nunique() < MIN_GAMES:
-                continue
-            fit = clustered_ols(s, ["coors_i"], y_col="adj")
-            dens_gap = home["density_pct"].mean() - road["density_pct"].mean()
-            rows.append({"pitch": pitch, "pitcher": pid, "name": s["player_name"].iloc[0],
-                         "season": season, "games_coors": home["game_pk"].nunique(),
-                         "games_road": road["game_pk"].nunique(),
-                         "move_gap": fit["coef"]["coors_i"], "move_gap_se": fit["se"]["coors_i"],
-                         "density_gap": dens_gap,
-                         "sens": fit["coef"]["coors_i"] / dens_gap,
-                         "sens_se": fit["se"]["coors_i"] / abs(dens_gap)})
+            if (s.loc[s["coors"], "game_pk"].nunique() >= MIN_GAMES
+                    and s.loc[~s["coors"], "game_pk"].nunique() >= MIN_GAMES):
+                out[(pitch, pid, season)] = s
+    return out
+
+
+def coors_gap(s: pd.DataFrame) -> tuple[float, float]:
+    fit = clustered_ols(s, ["coors_i"], y_col="adj")
+    return fit["coef"]["coors_i"], fit["se"]["coors_i"]
+
+
+def shuffle_coors(s: pd.DataFrame, rng: np.random.Generator) -> pd.DataFrame:
+    flag = s.groupby("game_pk")["coors_i"].first()
+    return s.assign(coors_i=s["game_pk"].map(dict(zip(flag.index, rng.permutation(flag.values),
+                                                       strict=True))))
+
+
+def by_season(groups: dict, inflation: dict) -> pd.DataFrame:
+    rows = []
+    for (pitch, pid, season), s in groups.items():
+        gap, gap_se = coors_gap(s)
+        gap_se *= inflation.get(pitch, 1.0)
+        home, road = s[s["coors"]], s[~s["coors"]]
+        dens_gap = home["density_pct"].mean() - road["density_pct"].mean()
+        rows.append({"pitch": pitch, "pitcher": pid, "name": s["player_name"].iloc[0],
+                     "season": season, "games_coors": home["game_pk"].nunique(),
+                     "games_road": road["game_pk"].nunique(), "move_gap": gap,
+                     "move_gap_se": gap_se, "density_gap": dens_gap,
+                     "sens": gap / dens_gap, "sens_se": gap_se / abs(dens_gap)})
     return pd.DataFrame(rows)
 
 
@@ -93,8 +146,7 @@ def combine_and_shrink(ps: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
         else:
             pp.loc[s.index, "shrunk"], pp.loc[s.index, "shrunk_sd"] = mu, mu_se
         het.append({"pitch": pitch, "relievers": k, "mean": mu, "mean_se": mu_se,
-                    "between_sd": np.sqrt(tau2), "Q": q, "df": df,
-                    "p": float(1 - stats.chi2.cdf(q, df)) if df > 0 else np.nan})
+                    "between_sd": np.sqrt(tau2)})
     return pp, pd.DataFrame(het).sort_values("relievers", ascending=False)
 
 
@@ -117,19 +169,23 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", type=Path, default=Path("data_out"))
     ap.add_argument("--out", type=Path, default=Path("outputs"))
+    ap.add_argument("--permutations", type=int, default=N_PERMUTATIONS)
     args = ap.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
 
     p, games = cc.load(args.data)
     d = cc.vs_road_baseline(cc.add_density(relief_pitches(p), games, args.data))
-    ps = by_season(d)
+    groups = coors_groups(d)
+    perm = permutation_calibration(groups, coors_gap, shuffle_coors, args.permutations)
+    ps = by_season(groups, dict(zip(perm["pitch"], perm["se_inflation"], strict=True)))
     pp, het = combine_and_shrink(ps)
+    het = het.merge(perm, on="pitch")
     ps.to_csv(args.out / "reliever_sensitivity_by_season.csv", index=False)
     pp.to_csv(args.out / "reliever_sensitivity.csv", index=False)
     het.to_csv(args.out / "reliever_heterogeneity.csv", index=False)
 
     print(f"{ps['pitcher'].nunique()} relievers, {len(pp)} reliever-pitch combinations")
-    print("\nDo relievers differ? (per pitch type)")
+    print("\nDo relievers differ? (per pitch type; p_perm from shuffled Coors labels)")
     print(het.round(2).to_string(index=False))
     pairs = stability(ps)
     fastballs = pairs[pairs["pitch"].isin(["Four-seam", "Sinker"])]

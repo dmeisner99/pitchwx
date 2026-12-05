@@ -51,7 +51,8 @@ python scripts/german_case_study.py
 # (see the data files listed at the top of each script).
 python scripts/three_park_analysis.py --data data_out --out outputs  # main results
 python scripts/coors_check.py --data data_out --out outputs          # Coors vs. road
-python scripts/reliever_sensitivity.py --data data_out --out outputs  # per-reliever
+python scripts/reliever_sensitivity.py --data data_out --out outputs       # per-reliever, Coors
+python scripts/reliever_sensitivity_home.py --data data_out --out outputs  # per-reliever, home parks
 python scripts/two_park_analysis.py --data data_out --out outputs    # earlier version
 
 # Park case studies: every pitch at one park vs. that night's air density.
