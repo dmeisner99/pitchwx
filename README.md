@@ -1,1 +1,75 @@
 # pitchwx
+
+**Weather-aware pitching decisions.** pitchwx measures how air density and wind change each pitcher's arsenal, then uses that to inform starter planning and bullpen choices.
+
+Every public weather model in baseball is about batted balls: how far a fly ball carries on a hot night. Pitches are affected too. Magnus force scales with air density, so a curveball thrown into cool, dense sea-level air breaks a few percent more than the same pitch on a hot night, and noticeably less at Coors Field, where the air is about 80% as dense. pitchwx quantifies that pitcher by pitcher and pitch by pitch.
+
+> Status: early development (offseason 2026–27). The data pipeline and weather layer work; the models and decision engines are next.
+
+## How it works
+
+1. **Observations.** In production, weather comes from an instrument at the ballpark: a Kestrel meter or a fixed station run by a forecaster on site. For development and backfill, it comes from airport METARs via the Iowa Environmental Mesonet. Both feed one standard format ([`weather/observations.py`](src/pitchwx/weather/observations.py)), and on-site data takes priority wherever it exists.
+2. **Weather layer.** Each pitch gets the air density at the field (temperature, pressure and humidity) and the wind split into components relative to the park's orientation.
+3. **Sensitivity models.** For each pitcher and pitch type, pitchwx estimates how movement and results change with density and wind, shrunk toward league norms.
+4. **Decision engines** *(planned).* A rotation planner that uses forecasts, and a live bullpen engine that uses on-site observations.
+
+## Development parks
+
+Models are built first on open-air parks with a high-quality airport station nearby, one per U.S. climate regime ([`dev_parks.csv`](src/pitchwx/data/dev_parks.csv)):
+
+| Regime | Park | Station |
+| --- | --- | --- |
+| Marine Pacific | Oakland Coliseum (2015–2024) | KOAK |
+| Mediterranean coastal | Petco Park | KSAN |
+| Northeast coastal | Citi Field | KLGA |
+| Mid-Atlantic humid | Nationals Park | KDCA |
+| Great Lakes lakefront | Progressive Field | KBKL |
+| Ohio Valley continental | Great American Ball Park | KLUK |
+| High altitude | Coors Field | KBKF |
+| Gulf subtropical | Steinbrenner Field (2025) | KTPA |
+| Plains continental | Kauffman Stadium | KMKC |
+
+Station distances and park elevations are approximate and should be verified before results are published. Coors Field's nearest good station is the farthest away of the set, so it's the first park where an on-site instrument would pay off.
+
+## Quickstart
+
+```bash
+git clone https://github.com/<owner>/pitchwx && cd pitchwx
+python -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev]"
+pytest -q
+
+# Case study: Domingo Germán's 2023 curveball vs. air density, including his
+# June 28 perfect game in Oakland. Downloads data on first run.
+python scripts/german_case_study.py
+```
+
+## Data policy
+
+This repository contains **code only**. MLB's terms of use allow Statcast and other MLB site content to be stored for personal, non-commercial use and prohibit redistribution. pitchwx downloads that data to your machine with [pybaseball](https://github.com/jldbc/pybaseball), and `/data/` is git-ignored. Weather observations come from the U.S. National Weather Service via the [Iowa Environmental Mesonet](https://mesonet.agron.iastate.edu/request/download.phtml).
+
+## Layout
+
+```
+src/pitchwx/
+  ingest/     statcast.py, schedule.py (MLB Stats API), metar.py (IEM)
+  weather/    density.py, wind.py, observations.py, join.py
+  data/       parks.csv, dev_parks.csv
+  parks.py
+scripts/      german_case_study.py
+tests/
+```
+
+## Roadmap
+
+- [x] Air density and field-relative wind from METARs or on-site instruments
+- [x] Pitch-to-weather join
+- [ ] League-wide sensitivity study across the development parks
+- [ ] Matchup, fatigue and win-probability models
+- [ ] Bullpen engine and 2023–2025 decision replay
+- [ ] Rotation planner using forecasts
+- [ ] Live mode with an on-site observation feed
+
+## License
+
+Apache 2.0. See [LICENSE](LICENSE).

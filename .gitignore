@@ -1,0 +1,23 @@
+# MLB data may be stored for personal, non-commercial use only and must not be
+# redistributed. Everything pulled from Statcast/Baseball Savant stays local.
+/data/
+*.parquet
+outputs/*.csv
+
+# Fitted per-pitcher weather coefficients stay private for now.
+/models/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+build/
+dist/
+
+# Notebooks and OS
+.ipynb_checkpoints/
+.DS_Store

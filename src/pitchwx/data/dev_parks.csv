@@ -1,0 +1,10 @@
+regime,home_team,park,station,approx_station_distance_mi,seasons,why
+Marine Pacific (cool nights; onshore wind),OAK,Oakland Coliseum,OAK,3,2015-2024,Dense marine-layer air; station close by
+Mediterranean coastal,SD,Petco Park,SAN,2,2015-,Mild and stable; good control case
+Northeast coastal,NYM,Citi Field,LGA,2,2015-,Station next door; cold April to humid August
+Mid-Atlantic humid,WSH,Nationals Park,DCA,3,2015-,Hot humid summers; river-side station
+Great Lakes lakefront,CLE,Progressive Field,BKL,2,2015-,Lake-breeze and cold-spring effects
+Ohio Valley continental,CIN,Great American Ball Park,LUK,4,2015-,Big seasonal temperature swing
+High altitude semi-arid,COL,Coors Field,BKF,13,2015-,Lowest density in MLB; station is far: first place an on-site instrument pays off
+Gulf subtropical,TB,George M. Steinbrenner Field,TPA,2,2025,Only open-air Gulf park in the Statcast era; one season
+Plains continental,KC,Kauffman Stadium,MKC,10,2015-,Wind and big temperature swings; station is moderately far

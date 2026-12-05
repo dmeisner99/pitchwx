@@ -1,0 +1,35 @@
+home_team,first_season,last_season,park,station,elevation_ft,cf_bearing_deg,roof,notes
+ARI,2015,2099,Chase Field,PHX,1080,,retractable,elevation approximate
+ATL,2017,2099,Truist Park,PDK,1050,,open,elevation approximate
+ATH,2025,2099,Sutter Health Park,SAC,20,,open,elevation approximate
+BAL,2015,2099,Oriole Park at Camden Yards,DMH,30,,open,elevation approximate
+BOS,2015,2099,Fenway Park,BOS,20,,open,elevation approximate
+CHC,2015,2099,Wrigley Field,MDW,600,,open,elevation approximate
+CIN,2015,2099,Great American Ball Park,LUK,490,,open,elevation approximate
+CLE,2015,2099,Progressive Field,BKL,650,,open,elevation approximate
+COL,2015,2099,Coors Field,BKF,5200,,open,elevation approximate
+CWS,2015,2099,Rate Field,MDW,595,,open,elevation approximate
+DET,2015,2099,Comerica Park,DET,600,,open,elevation approximate
+HOU,2015,2099,Daikin Park,HOU,40,,retractable,elevation approximate
+KC,2015,2099,Kauffman Stadium,MKC,750,,open,elevation approximate
+LAA,2015,2099,Angel Stadium,FUL,160,,open,elevation approximate
+LAD,2015,2099,Dodger Stadium,CQT,500,,open,elevation approximate
+MIA,2015,2099,loanDepot park,MIA,10,,retractable,elevation approximate
+MIL,2015,2099,American Family Field,MKE,635,,retractable,elevation approximate
+MIN,2015,2099,Target Field,MSP,840,,open,elevation approximate
+NYM,2015,2099,Citi Field,LGA,20,,open,elevation approximate
+NYY,2015,2099,Yankee Stadium,LGA,55,,open,elevation approximate
+OAK,2015,2024,Oakland Coliseum,OAK,25,,open,elevation approximate
+PHI,2015,2099,Citizens Bank Park,PHL,20,,open,elevation approximate
+PIT,2015,2099,PNC Park,AGC,730,,open,elevation approximate
+SD,2015,2099,Petco Park,SAN,20,,open,elevation approximate
+SEA,2015,2099,T-Mobile Park,BFI,10,,retractable,elevation approximate
+SF,2015,2099,Oracle Park,SFO,10,,open,elevation approximate
+STL,2015,2099,Busch Stadium,CPS,465,,open,elevation approximate
+TB,2015,2024,Tropicana Field,TPA,45,,dome,elevation approximate
+TB,2025,2025,George M. Steinbrenner Field,TPA,30,,open,temporary home; elevation approximate
+TB,2026,2099,Tropicana Field,TPA,45,,dome,elevation approximate
+TEX,2015,2019,Globe Life Park,DAL,550,,open,elevation approximate
+TEX,2020,2099,Globe Life Field,DAL,550,,retractable,elevation approximate
+TOR,2015,2099,Rogers Centre,CYTZ,290,,retractable,elevation approximate; Canadian station may need a different IEM network
+WSH,2015,2099,Nationals Park,DCA,25,,open,elevation approximate
