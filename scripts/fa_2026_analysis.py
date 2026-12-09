@@ -15,8 +15,10 @@ Steps, in order:
      alone predicts (Figure 3).
   5. Average air at each team's home park (Figure 4).
 
-Air density for each game comes from MLB's game-time temperature and the
-park's elevation, at standard pressure (29.92 inHg) and 50% humidity.
+Air density for each game comes from MLB's game-time temperature at the park, the
+park's elevation, and (with --metars) the pressure and dew point at the nearest
+airport at first pitch. Without METARs, or under a closed roof for moisture, it
+falls back to standard pressure (29.92 inHg) and 50% humidity.
 
 Inputs:
   --season  folder from notebooks/colab_fa_2026_pull.py:
@@ -29,7 +31,8 @@ Outputs (in --out): pitcher_screen_2026.csv, fig1_league_air.csv,
   fig2_leavers.csv, leavers_outcomes.csv, fig3_total_break.csv, fig4_home_air.csv
 
 Usage:
-    python scripts/fa_2026_analysis.py --season pitchwx_fa_2026 --data data_out --out outputs
+    python scripts/fa_2026_analysis.py --season pitchwx_fa_2026 --data data_out --out outputs \
+        --metars pitchwx_metars
 """
 
 from __future__ import annotations
@@ -54,6 +57,7 @@ FREE_AGENTS = {"Lorenzen, Michael": 547179, "Sugano, Tomoyuki": 608372,
                "Romano, Jordan": 605447, "Quintana, Jose": 500779,
                "Iglesias, Raisel": 628452, "Ray, Robbie": 592662}
 FIG3_PITCHERS = ["Lorenzen, Michael", "Sugano, Tomoyuki", "Romano, Jordan", "Quintana, Jose"]
+INDOOR_RH = 50         # % relative humidity assumed under a closed roof
 MIN_SCREEN = 400       # pitches for the league screen
 MIN_MOVE = 30          # pitches of a type before and after (leavers) or at/away from Coors
 SWINGS = {"swinging_strike", "swinging_strike_blocked", "foul", "foul_tip", "hit_into_play",
@@ -62,19 +66,61 @@ WHIFFS = {"swinging_strike", "swinging_strike_blocked", "missed_bunt"}
 N_BOOT = 1000
 
 
-def game_air(games: pd.DataFrame) -> pd.DataFrame:
-    """Air density per game from game-time temperature and elevation."""
+def load_metars(folder: Path | None, season: int) -> tuple[pd.DataFrame, pd.DataFrame] | None:
+    """METARs and the venue-to-station table from colab_metar_pull.py, if present."""
+    if folder is None or not (folder / f"metars_{season}.csv").exists():
+        return None
+    obs = pd.read_csv(folder / f"metars_{season}.csv", usecols=["station", "valid", "dwpf", "alti"])
+    obs["valid"] = pd.to_datetime(obs.valid, utc=True)
+    obs = obs.dropna(subset=["dwpf", "alti"]).sort_values("valid")
+    stations = pd.concat([pd.read_csv(f) for f in sorted(folder.glob("venue_stations*.csv"))])
+    return obs, stations.drop_duplicates("venue_name", keep="last").set_index("venue_name")
+
+
+def game_air(games: pd.DataFrame, metars: tuple | None = None) -> pd.DataFrame:
+    """Air density per game.
+
+    Temperature is MLB's game-time reading at the park. Pressure and dew point come from
+    the METAR nearest first pitch (within 90 minutes) at the park's nearest airport, or its
+    backup. Under a closed roof or dome the outdoor pressure still applies but outdoor
+    moisture doesn't, so those games use 50% relative humidity at the indoor temperature.
+    Games without a usable METAR fall back to standard pressure (29.92 inHg) and 50%
+    humidity. The result also carries rho_assumed: the fallback method for every game.
+    """
     g = games.copy()
     g["temp_f"] = pd.to_numeric(g.mlb_temp_f, errors="coerce")
     g = g[g.venue_elevation_ft.notna() & g.temp_f.notna()].copy()
     temp_c = (g.temp_f - 32) * 5 / 9
-    dew_f = dewpoint_from_rh(temp_c, 50) * 9 / 5 + 32
-    g["rho"] = density_from_metar(g.temp_f, dew_f, 29.92, g.venue_elevation_ft)
-    return g[["game_pk", "venue_name", "rho"]]
+    indoor_dew_f = dewpoint_from_rh(temp_c, INDOOR_RH) * 9 / 5 + 32
+    g["rho_assumed"] = density_from_metar(g.temp_f, indoor_dew_f, 29.92, g.venue_elevation_ft)
+    g["alti"], g["dew_f"], g["air_source"] = 29.92, indoor_dew_f, "assumed"
+    if metars is not None:
+        obs, stations = metars
+        g["t"] = pd.to_datetime(g.first_pitch_utc, utc=True)
+        for col in ("station", "backup_station"):
+            code = g.venue_name.map(stations[col])
+            todo = g.air_source.eq("assumed") & code.notna() & g.t.notna()
+            for st in code[todo].unique():
+                rows = g.loc[todo & code.eq(st), ["game_pk", "t"]].sort_values("t")
+                hit = pd.merge_asof(rows, obs.loc[obs.station == st, ["valid", "dwpf", "alti"]],
+                                    left_on="t", right_on="valid", direction="nearest",
+                                    tolerance=pd.Timedelta("90min")).dropna(subset=["alti"])
+                hit = hit.set_index("game_pk")
+                found = g.game_pk.isin(hit.index)
+                g.loc[found, "alti"] = g.loc[found, "game_pk"].map(hit.alti)
+                g.loc[found, "metar_dew_f"] = g.loc[found, "game_pk"].map(hit.dwpf)
+                g.loc[found, "air_source"] = f"metar:{col}"
+        closed = g.roof_closed.astype(str).str.lower().eq("true")
+        outdoor = g.air_source.str.startswith("metar") & ~closed
+        # dew point can't exceed the air temperature at the park
+        g.loc[outdoor, "dew_f"] = np.minimum(g.loc[outdoor, "metar_dew_f"],
+                                             g.loc[outdoor, "temp_f"])
+    g["rho"] = density_from_metar(g.temp_f, g.dew_f, g.alti, g.venue_elevation_ft)
+    return g[["game_pk", "venue_name", "rho", "rho_assumed", "air_source"]]
 
 
-def prepare(pitches: pd.DataFrame, games: pd.DataFrame) -> pd.DataFrame:
-    p = pitches.merge(game_air(games), on="game_pk")
+def prepare(pitches: pd.DataFrame, games: pd.DataFrame, metars: tuple | None) -> pd.DataFrame:
+    p = pitches.merge(game_air(games, metars), on="game_pk")
     p = p[~p.pitch_type.isin(EXCLUDED) & (p.release_speed >= 60)]
     p = p.dropna(subset=["pfx_x", "pfx_z"]).copy()
     p["move"] = np.hypot(p.pfx_x, p.pfx_z) * 12              # total break, inches
@@ -84,20 +130,32 @@ def prepare(pitches: pd.DataFrame, games: pd.DataFrame) -> pd.DataFrame:
     return p
 
 
-def load(season: Path, data: Path) -> tuple[pd.DataFrame, pd.DataFrame, float]:
+def load(season: Path, data: Path, metar_dir: Path | None
+         ) -> tuple[pd.DataFrame, pd.DataFrame, float, str]:
+    """Pitches with air. Also returns the air column the leavers test should use.
+
+    The leavers test compares 2025 with 2026, so both seasons must be measured the same way:
+    it uses METAR air only when METARs exist for both seasons.
+    """
+    m26, m25 = load_metars(metar_dir, 2026), load_metars(metar_dir, 2025)
     p26 = prepare(pd.read_parquet(season / "statcast_2026_regular_season.parquet"),
-                  pd.read_csv(season / "game_details_2026.csv"))
+                  pd.read_csv(season / "game_details_2026.csv"), m26)
     c = pd.read_csv(data / "col_all_2023_2026_pitches.csv")
     c = c[pd.to_datetime(c.game_date).dt.year == 2025]
     old = pd.concat([pd.read_csv(data / f) for f in ["game_details.csv", "game_details_item4.csv"]])
-    c25 = prepare(c, old.drop_duplicates("game_pk"))
+    c25 = prepare(c, old.drop_duplicates("game_pk"), m25)
+    leaver_air = "rho" if (m26 is None) == (m25 is None) else "rho_assumed"
+    for name, d in (("2026", p26), ("2025 Rockies games", c25)):
+        src = d.drop_duplicates("game_pk").air_source.value_counts().to_dict()
+        print(f"air source by game, {name}: {src}")
+    print(f"leavers test uses: {leaver_air}")
     ref = p26.rho.mean()                                     # league pitch-weighted air, 2026
     for d in (p26, c25):
         d["dpct"] = (d.rho / ref - 1) * 100
     p26["s"] = p26.pitch_type.map(PAPER_SLOPES).fillna(1.0)
     # movement restated to league-average air: neutral = observed / (1 + s * d / 100)
     p26["neutral"] = p26.move / (1 + p26.s * p26.dpct / 100)
-    return p26, c25, ref
+    return p26, c25, ref, leaver_air
 
 
 # --- 1. league screen ---------------------------------------------------------------------------
@@ -143,15 +201,17 @@ def report_screen(s: pd.DataFrame) -> None:
 def candidate_pitches(p: pd.DataFrame) -> pd.DataFrame:
     """Percentile of each pitch's movement among 2026 pitchers.
 
-    The reference group is every pitcher with 100+ of that pitch type away from Coors.
+    The reference group is every other pitcher with 100+ of that pitch type away from Coors.
+    The pitcher himself is left out: his own road average would otherwise sit in the
+    group as an exact tie, and floating-point noise would decide which side of it he lands.
     """
     away_all = p[p.venue_name != COORS]
     lg = away_all.groupby(["pitcher", "pitch_type"]).agg(n=("neutral", "size"),
                                                          neutral=("neutral", "mean"))
     lg = lg[lg.n >= 100].reset_index()
 
-    def pctl(pt: str, v: float) -> float:
-        ref = lg[lg.pitch_type == pt].neutral
+    def pctl(pt: str, v: float, pid: int) -> float:
+        ref = lg[(lg.pitch_type == pt) & (lg.pitcher != pid)].neutral
         return stats.percentileofscore(ref, v) if len(ref) > 20 and v == v else float("nan")
 
     rows = []
@@ -164,8 +224,9 @@ def candidate_pitches(p: pd.DataFrame) -> pd.DataFrame:
             road = away.neutral.mean() if len(away) >= 40 else float("nan")
             rows.append(dict(pitcher=name, pitch=pt, n=len(s), usage=len(s) / len(d),
                              move_obs=s.move.mean(), move_neutral=s.neutral.mean(),
-                             move_noncoors_neutral=road, pctl_obs=pctl(pt, s.move.mean()),
-                             pctl_neutral=pctl(pt, s.neutral.mean()), pctl_noncoors=pctl(pt, road)))
+                             move_noncoors_neutral=road, pctl_obs=pctl(pt, s.move.mean(), pid),
+                             pctl_neutral=pctl(pt, s.neutral.mean(), pid),
+                             pctl_noncoors=pctl(pt, road, pid)))
     return pd.DataFrame(rows).sort_values(["pitcher", "usage"], ascending=[True, False])
 
 
@@ -216,7 +277,7 @@ def predicted_change(slope: float, rho_before: float, rho_after: float, ref: flo
     return ((1 + slope * da) / (1 + slope * db) - 1) * 100
 
 
-def league_slopes(p26: pd.DataFrame, c25: pd.DataFrame) -> dict[str, dict]:
+def league_slopes(p26: pd.DataFrame, c25: pd.DataFrame, air: str = "rho") -> dict[str, dict]:
     """Within-month density, spin and velocity coefficients by pitch type.
 
     Every pitcher who pitched for Colorado in 2025 or 2026 is left out.
@@ -228,7 +289,7 @@ def league_slopes(p26: pd.DataFrame, c25: pd.DataFrame) -> dict[str, dict]:
     lg = lg[lg.groupby(key).move.transform("size") >= 20].copy()
     g = lg.groupby(key)
     lg["move_pct"] = (lg.move / g.move.transform("mean") - 1) * 100
-    lg["density_pct"] = (lg.rho / g.rho.transform("mean") - 1) * 100
+    lg["density_pct"] = (lg[air] / g[air].transform("mean") - 1) * 100
     lg["spin_dev"] = (lg.release_spin_rate - g.release_spin_rate.transform("mean")) / 100
     lg["velo_dev"] = lg.release_speed - g.release_speed.transform("mean")
     coef = {}
@@ -243,7 +304,8 @@ def league_slopes(p26: pd.DataFrame, c25: pd.DataFrame) -> dict[str, dict]:
     return coef
 
 
-def leaver_rows(moves: list[tuple], ref: float, coef: dict[str, dict]) -> pd.DataFrame:
+def leaver_rows(moves: list[tuple], ref: float, coef: dict[str, dict],
+                air: str = "rho") -> pd.DataFrame:
     rows = []
     for when, direction, pid, name, b, a in moves:
         for pt in sorted(set(b.pitch_type.dropna()) & set(a.pitch_type.dropna())):
@@ -257,14 +319,14 @@ def leaver_rows(moves: list[tuple], ref: float, coef: dict[str, dict]) -> pd.Dat
             c = coef.get(pt)
             part = c["spin_dev"] * spin_change / 100 + c["velo_dev"] * velo_change if c else 0.0
             slope26 = c["density_pct"] if c else 1.1
+            rb, ra = bb[air].mean(), aa[air].mean()
             rows.append(dict(
                 when=when, direction=direction, pitcher=name, pid=pid, pitch=pt,
                 n_before=len(bb), n_after=len(aa),
                 new_team=a.team.mode().iloc[0] if direction == "left COL" else "COL",
-                air_change=(aa.rho.mean() / bb.rho.mean() - 1) * 100,
-                predicted=predicted_change(PAPER_SLOPES.get(pt, 1.0), bb.rho.mean(),
-                                           aa.rho.mean(), ref),
-                predicted_league26=predicted_change(slope26, bb.rho.mean(), aa.rho.mean(), ref),
+                air_change=(ra / rb - 1) * 100,
+                predicted=predicted_change(PAPER_SLOPES.get(pt, 1.0), rb, ra, ref),
+                predicted_league26=predicted_change(slope26, rb, ra, ref),
                 actual=actual, spin_velo_part=part, actual_adj=actual - part,
                 spin_change=spin_change, velo_change=velo_change,
                 se=np.hypot(aa.move.std() / np.sqrt(len(aa)) / aa.move.mean(),
@@ -349,12 +411,12 @@ def outcomes(moves: list[tuple], tested: set[int], seed: int = 3) -> pd.DataFram
 
 # --- 5. home-park air by team -------------------------------------------------------------------
 
-def home_park_air(season: Path, ref: float) -> pd.DataFrame:
+def home_park_air(season: Path, ref: float, metars: tuple | None = None) -> pd.DataFrame:
     """Average air density at each team's main home park in 2026, % vs. the league average."""
     games = pd.read_csv(season / "game_details_2026.csv")
     home = pd.read_parquet(season / "statcast_2026_regular_season.parquet",
                            columns=["game_pk", "home_team"]).drop_duplicates("game_pk")
-    a = game_air(games).merge(home, on="game_pk")
+    a = game_air(games, metars).merge(home, on="game_pk")
     a = a.merge(games[["game_pk", "roof_type", "roof_closed"]], on="game_pk")
     a["air"] = (a.rho / ref - 1) * 100
     counts = a.groupby(["home_team", "venue_name"]).size().rename("games").reset_index()
@@ -404,11 +466,13 @@ def main() -> None:
     ap.add_argument("--season", type=Path, default=Path("pitchwx_fa_2026"))
     ap.add_argument("--data", type=Path, default=Path("data_out"))
     ap.add_argument("--out", type=Path, default=Path("outputs"))
+    ap.add_argument("--metars", type=Path, default=None,
+                    help="folder from colab_metar_pull.py (metars_<season>.csv)")
     args = ap.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     pd.set_option("display.width", 200)
 
-    p26, c25, ref = load(args.season, args.data)
+    p26, c25, ref, leaver_air = load(args.season, args.data, args.metars)
     print(f"{len(p26):,} pitches with air; league reference density {ref:.4f} kg/m3")
 
     s = screen(p26)
@@ -424,8 +488,12 @@ def main() -> None:
     coef = league_slopes(p26, c25)
     pd.Series({pt: c["density_pct"] for pt, c in coef.items()}).to_csv(
         args.out / "league2026_density_slopes.csv", header=["slope"])
+    if leaver_air == "rho":
+        coef_lv, ref_lv = coef, ref
+    else:
+        coef_lv, ref_lv = league_slopes(p26, c25, air=leaver_air), p26[leaver_air].mean()
     moves = find_moves(p26, c25)
-    r = leaver_rows(moves, ref, coef)
+    r = leaver_rows(moves, ref_lv, coef_lv, air=leaver_air)
     r.to_csv(args.out / "leavers_by_pitch.csv", index=False)
     fig2 = per_pitcher(r)
     fig2.round(1).to_csv(args.out / "fig2_leavers.csv", index=False)
@@ -434,7 +502,7 @@ def main() -> None:
     outcomes(moves, tested).to_csv(args.out / "leavers_outcomes.csv")
 
     coors_break(p26, coef).round(1).to_csv(args.out / "fig3_total_break.csv", index=False)
-    home = home_park_air(args.season, ref)
+    home = home_park_air(args.season, ref, load_metars(args.metars, 2026))
     home.round(2).to_csv(args.out / "fig4_home_air.csv", index=False)
     print("\nHome-park air, % vs. league:")
     print(home[["home_team", "air"]].round(1).to_string(index=False))

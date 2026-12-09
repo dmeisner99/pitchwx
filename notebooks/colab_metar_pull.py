@@ -1,9 +1,10 @@
-# pitchwx: 2026 airport weather (METARs) for every MLB park
-# Paste into one Colab cell and run. Safe to re-run: stations already downloaded are skipped.
-# Output: /content/pitchwx_metars_2026.zip (input for the METAR version of fa_2026_analysis.py)
+# pitchwx: airport weather (METARs) for every MLB park, one season at a time
+# Set SEASON below, paste into one Colab cell and run. Safe to re-run: stations already
+# downloaded for that season are skipped.
+# Output: /content/pitchwx_metars_<SEASON>.zip (the --metars input for fa_2026_analysis.py)
 #
 # What it pulls
-#   Every routine and special METAR from March 20 to October 1, 2026 for the airport
+#   Every routine and special METAR from late March to October 1 for the airport
 #   nearest each park, plus a backup station, from the Iowa Environmental Mesonet's
 #   archive of National Weather Service observations (public-domain U.S. government
 #   data; Environment Canada data for Toronto). Fields: temperature, dew point,
@@ -17,9 +18,11 @@ import zipfile
 import pandas as pd
 import requests
 
-OUT = "/content/pitchwx_metars_2026"
+SEASON = 2026                            # 2025 for the leavers test's "before" games
+DATES = {2025: ("2025-03-15", "2025-10-01"), 2026: ("2026-03-20", "2026-10-01")}
+START, END = DATES[SEASON]                 # end date is included
+OUT = f"/content/pitchwx_metars_{SEASON}"
 os.makedirs(f"{OUT}/stations", exist_ok=True)
-START, END = "2026-03-20", "2026-10-01"   # end date is included
 IEM_URL = "https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py"
 FIELDS = ["tmpf", "dwpf", "relh", "alti", "mslp", "drct", "sknt", "gust"]
 
@@ -34,6 +37,8 @@ VENUES = {
     "Comerica Park": ("DET", "DTW"),
     "Coors Field": ("BKF", "APA"),
     "Daikin Park": ("HOU", "IAH"),
+    "Dodger Stadium": ("BUR", "CQT"),              # 2025 name
+    "George M. Steinbrenner Field": ("TPA", "PIE"),  # Rays' 2025 home
     "Fenway Park": ("BOS", "OWD"),
     "Globe Life Field": ("GKY", "DAL"),
     "Great American Ball Park": ("LUK", "CVG"),
@@ -51,7 +56,7 @@ VENUES = {
     "Target Field": ("MSP", "STP"),
     "Tropicana Field": ("SPG", "PIE"),
     "Truist Park": ("FTY", "PDK"),
-    "UNIQLO Field at Dodger Stadium": ("CQT", "BUR"),
+    "UNIQLO Field at Dodger Stadium": ("BUR", "CQT"),  # CQT returned no 2026 data
     "Wrigley Field": ("MDW", "ORD"),
     "Yankee Stadium": ("LGA", "JFK"),
     "loanDepot park": ("MIA", "TMB"),
@@ -98,17 +103,17 @@ for st in stations:
 
 frames = [pd.read_csv(f"{OUT}/stations/{st}.csv") for st in stations]
 allobs = pd.concat([f for f in frames if len(f)], ignore_index=True)
-allobs.to_csv(f"{OUT}/metars_2026.csv", index=False)
+allobs.to_csv(f"{OUT}/metars_{SEASON}.csv", index=False)
 pd.DataFrame([{"venue_name": v, "station": a, "backup_station": b} for v, (a, b) in VENUES.items()]
-             ).to_csv(f"{OUT}/venue_stations.csv", index=False)
+             ).to_csv(f"{OUT}/venue_stations_{SEASON}.csv", index=False)
 
 empty = [st for st, f in zip(stations, frames, strict=True) if len(f) == 0]
 if empty:
     print("No data returned for:", ", ".join(empty), "(the backup station covers these venues)")
 
-zpath = "/content/pitchwx_metars_2026.zip"
+zpath = f"/content/pitchwx_metars_{SEASON}.zip"
 with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
-    z.write(f"{OUT}/metars_2026.csv", "metars_2026.csv")
-    z.write(f"{OUT}/venue_stations.csv", "venue_stations.csv")
+    z.write(f"{OUT}/metars_{SEASON}.csv", f"metars_{SEASON}.csv")
+    z.write(f"{OUT}/venue_stations_{SEASON}.csv", f"venue_stations_{SEASON}.csv")
 print(f"Done: {zpath} ({os.path.getsize(zpath) / 1e6:.1f} MB, {len(allobs):,} observations). "
       "Download it for the analysis.")

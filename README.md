@@ -56,7 +56,8 @@ python scripts/reliever_sensitivity_home.py --data data_out --out outputs  # per
 python scripts/two_park_analysis.py --data data_out --out outputs    # earlier version
 
 # Free agents and thin air (2026 league-wide pull from notebooks/colab_fa_2026_pull.py)
-python scripts/fa_2026_analysis.py --season pitchwx_fa_2026 --data data_out --out outputs
+python scripts/fa_2026_analysis.py --season pitchwx_fa_2026 --data data_out --out outputs \
+    --metars pitchwx_metars   # unzipped output of notebooks/colab_metar_pull.py
 python scripts/fa_2026_figures.py --out outputs --fonts fonts  # PNG figures (Barlow, OFL)
 
 # Park case studies: every pitch at one park vs. that night's air density.
