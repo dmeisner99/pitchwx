@@ -55,6 +55,9 @@ python scripts/reliever_sensitivity.py --data data_out --out outputs       # per
 python scripts/reliever_sensitivity_home.py --data data_out --out outputs  # per-reliever, home parks
 python scripts/two_park_analysis.py --data data_out --out outputs    # earlier version
 
+# Free agents and thin air (2026 league-wide pull from notebooks/colab_fa_2026_pull.py)
+python scripts/fa_2026_analysis.py --season pitchwx_fa_2026 --data data_out --out outputs
+
 # Park case studies: every pitch at one park vs. that night's air density.
 python scripts/park_case_study.py --team NYY --seasons 2023 2024 2025
 python scripts/park_case_study.py --team SEA --seasons 2023 2024 2025
@@ -62,7 +65,7 @@ python scripts/park_case_study.py --team SEA --seasons 2023 2024 2025
 
 ### Google Colab
 
-[`notebooks/fetch_game_details_colab.ipynb`](notebooks/fetch_game_details_colab.ipynb) fetches first-pitch times, field orientation and roof state for the games in your pitch CSVs. Open it in Colab from GitHub (File > Open notebook > GitHub, then search `dmeisner99/pitchwx`).
+[`notebooks/fetch_game_details_colab.ipynb`](notebooks/fetch_game_details_colab.ipynb) fetches first-pitch times, field orientation and roof state for the games in your pitch CSVs. Open it in Colab from GitHub (File > Open notebook > GitHub, then search `dmeisner99/pitchwx`). [`notebooks/colab_fa_2026_pull.py`](notebooks/colab_fa_2026_pull.py) pulls every 2026 regular-season pitch and game detail for the free-agent analysis.
 
 ## Data policy
 
@@ -78,7 +81,7 @@ src/pitchwx/
   analysis.py   movement-vs-density statistics (baselines, clustered OLS, pooling)
   parks.py
 scripts/      three_park_analysis.py, coors_check.py, reliever_sensitivity.py,
-              reliever_sensitivity_home.py, two_park_analysis.py,
+              reliever_sensitivity_home.py, two_park_analysis.py, fa_2026_analysis.py,
               german_case_study.py, park_case_study.py, fetch_game_details.py
 tests/
 ```
