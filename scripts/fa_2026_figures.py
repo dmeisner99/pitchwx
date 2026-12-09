@@ -252,9 +252,10 @@ def fig2(out: Path) -> None:
           f"{lv.act.mean():.1f}% more movement on average, against {lv.pred.mean():.1f}% "
           "predicted from the change in air. Jordan Romano, who joined Colorado, went the "
           "other way.",
-          source="Source: Statcast via Baseball Savant; MLB Stats API game feed. Air density from "
-                 "game-time temperature and park elevation; the prediction\nuses air-density "
-                 "rates fitted on 2026 pitchers who never pitched for Colorado. Analysis: pitchwx.")
+          source=("Source: Statcast via Baseball Savant; MLB Stats API game feed; airport "
+                  "weather via Iowa Environmental Mesonet. The prediction uses\nair-density "
+                  "rates fitted on 2026 pitchers who never pitched for Colorado. "
+                  "Analysis: pitchwx."))
     fig.savefig(out / "fig2_leavers.png", dpi=DPI)
     plt.close(fig)
 
