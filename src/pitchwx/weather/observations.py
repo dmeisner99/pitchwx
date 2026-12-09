@@ -112,7 +112,11 @@ def from_onsite_csv(path: Path | str, device: str = "kestrel",
 
 
 def prefer_onsite(onsite: pd.DataFrame | None, metar: pd.DataFrame) -> pd.DataFrame:
-    """Use on-site observations where they exist and METARs to fill the gaps."""
+    """Use on-site observations where they exist and METARs outside their time span.
+
+    METARs fill the time before the first and after the last on-site reading.
+    Gaps inside the on-site record (an instrument dropout) are not filled.
+    """
     if onsite is None or onsite.empty:
         return metar
     start, end = onsite["obs_time_utc"].min(), onsite["obs_time_utc"].max()

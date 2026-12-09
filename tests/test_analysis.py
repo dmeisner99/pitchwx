@@ -59,7 +59,8 @@ def test_month_deviations_use_same_month_average():
     # each month is centred on its own mean, so the April/August shape change drops out
     assert d.groupby("month")["move_pct"].mean().abs().max() < 1e-9
     assert set(d["move_pct"].round(6)) == {-10.0, 10.0}
-    assert (d["density_pct"] == 0).all()
+    # one air density per month, so every density deviation is zero (to rounding)
+    assert np.allclose(d["density_pct"], 0.0, atol=1e-9)
 
 
 def test_month_deviations_drop_thin_months():

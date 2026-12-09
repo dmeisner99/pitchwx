@@ -1,7 +1,8 @@
 """Statistics used in the white paper: movement vs. air density.
 
 Each pitch's movement is expressed relative to the same pitcher's average for
-that pitch type and park, so the pitcher's own arsenal is the baseline. The
+that pitch type (the scripts run one park at a time, so the baseline is that
+pitcher at that park), so the pitcher's own arsenal is the baseline. The
 paper's main model uses same-month averages (add_month_deviations), because
 pitch shapes drift during a season; full-season averages (add_deviations) are
 kept for comparison. Physics predicts a slope near 1.0 (1% denser air, 1%
@@ -30,7 +31,11 @@ def filter_pitches(df: pd.DataFrame, min_pitches: int = 30) -> pd.DataFrame:
 
 
 def add_deviations(df: pd.DataFrame) -> pd.DataFrame:
-    """Percent movement vs. the pitcher's own average, and percent density vs. park-season."""
+    """Percent movement vs. the pitcher's season average, and percent density vs. the season.
+
+    The density baseline is the season mean of the rows passed in, so call this
+    one park at a time for a park-season baseline.
+    """
     df = df.copy()
     df["movement_in"] = np.hypot(df["pfx_x"], df["pfx_z"]) * 12.0
     g = df.groupby(["pitcher", "pitch_type", "season"])

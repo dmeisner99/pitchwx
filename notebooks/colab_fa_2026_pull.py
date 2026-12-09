@@ -1,6 +1,6 @@
 # pitchwx — 2026 league-wide pull for the free-agent pitcher analysis
 # Paste into one Colab cell and run. Safe to re-run: finished chunks are skipped.
-# Output: /content/pitchwx_fa_2026.zip  (upload that file back to Claude)
+# Output: /content/pitchwx_fa_2026.zip  (input for scripts/fa_2026_analysis.py)
 #
 # What it pulls
 #   1. Every 2026 regular-season Statcast pitch (week by week, via pybaseball)
@@ -108,4 +108,4 @@ zpath = "/content/pitchwx_fa_2026.zip"
 with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
     z.write(f"{OUT}/statcast_2026_regular_season.parquet", "statcast_2026_regular_season.parquet")
     z.write(details_path, "game_details_2026.csv")
-print(f"Done: {zpath} ({os.path.getsize(zpath) / 1e6:.0f} MB). Download it and upload it to Claude.")
+print(f"Done: {zpath} ({os.path.getsize(zpath) / 1e6:.0f} MB). Download it and unzip it next to the repo.")

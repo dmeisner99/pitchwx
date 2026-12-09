@@ -92,3 +92,28 @@ def test_join_assigns_latest_observation():
 
 def test_closed_roof_without_onsite_data_is_blank():
     assert _toy("dome")["air_density"].isna().all()
+
+
+def test_fetch_metars_includes_end_day(monkeypatch):
+    from datetime import date
+
+    from pitchwx.ingest import metar
+
+    seen = {}
+
+    class Resp:
+        text = ("station,valid,tmpf,dwpf,alti,drct,sknt,gust\n"
+                "OAK,2023-06-28 23:53,60,50,29.92,270,10,M\n"
+                "OAK,2023-06-29 00:53,59,50,29.92,270,8,M\n")
+
+        def raise_for_status(self):
+            pass
+
+    def fake_get(url, params, timeout):
+        seen.update(params)
+        return Resp()
+
+    monkeypatch.setattr(metar.requests, "get", fake_get)
+    df = metar.fetch_metars("KOAK", date(2023, 6, 28), date(2023, 6, 28))
+    assert seen["day2"] == 29          # IEM's end date is exclusive, so ask for the next day
+    assert len(df) == 1                # and trim back to the requested day

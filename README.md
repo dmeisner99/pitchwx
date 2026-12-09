@@ -2,7 +2,7 @@
 
 **Weather-aware pitching decisions.** pitchwx measures how air density and wind change each pitcher's arsenal, then uses that to inform starter planning and bullpen choices.
 
-Every public weather model in baseball is about batted balls: how far a fly ball carries on a hot night. Pitches are affected too. Magnus force scales with air density, so a curveball thrown into cool, dense sea-level air breaks a few percent more than the same pitch on a hot night, and noticeably less at Coors Field, where the air is about 80% as dense. pitchwx quantifies that pitcher by pitcher and pitch by pitch.
+Most public weather work in baseball is about batted balls: how far a fly ball carries on a hot night. Pitches are affected too. Magnus force scales with air density, so a curveball thrown into cool, dense sea-level air breaks a few percent more than the same pitch on a hot night, and noticeably less at Coors Field, where the air is about 80% as dense. pitchwx quantifies that pitcher by pitcher and pitch by pitch.
 
 > Status: early development (offseason 2026–27). The data pipeline and weather layer work; the models and decision engines are next.
 
@@ -31,14 +31,14 @@ Models are built first on open-air parks with a high-quality airport station nea
 | Northeast coastal (Bronx) | Yankee Stadium | KLGA |
 | Pacific Northwest marine | T-Mobile Park | KBFI |
 
-Yankee Stadium and T-Mobile Park are the featured case studies. T-Mobile Park's roof covers the field but doesn't enclose the park, so the air is the same with the roof open or closed while the wind is blocked when it's closed: a natural experiment for separating density from wind.
+Yankee Stadium, Citi Field and T-Mobile Park are the featured case studies. T-Mobile Park's roof covers the field but doesn't enclose the park, so the air is the same with the roof open or closed while the wind is blocked when it's closed: a natural experiment for separating density from wind.
 
-Station distances and park elevations are approximate and should be verified before results are published. Coors Field's nearest good station is the farthest away of the set, so it's the first park where an on-site instrument would pay off.
+Station distances and park elevations in `parks.csv` are approximate; the white-paper scripts list each park's elevation at the top of the script, and the free-agent analysis uses the elevation in MLB's game feed. Center-field bearings in `parks.csv` are blank, so wind components come from the game feed's `cf_bearing_deg` (pass `games=` to `attach_weather`). Coors Field's nearest good station is the farthest away of the set, so it's the first park where an on-site instrument would pay off.
 
 ## Quickstart
 
 ```bash
-git clone https://github.com/<owner>/pitchwx && cd pitchwx
+git clone https://github.com/dmeisner99/pitchwx && cd pitchwx
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 pytest -q
@@ -91,7 +91,10 @@ tests/
 - [x] Air density and field-relative wind from METARs or on-site instruments
 - [x] Pitch-to-weather join, with per-pitch timestamps, field orientation and roof state from the MLB game feed
 - [x] Two-park study: Yankee Stadium and T-Mobile Park, 2023–2026
-- [ ] Coors check and Citi Field cross-check
+- [x] Three-park study (adds Citi Field) with same-month baselines
+- [x] Coors check: Rockies pitchers at Coors vs. their own road games
+- [x] Per-reliever sensitivity with a placebo-calibrated test (Coors and home parks)
+- [x] Free-agent analysis: league air screen and the Rockies leavers test (2025–2026)
 - [ ] League-wide sensitivity study across the development parks
 - [ ] Matchup, fatigue and win-probability models
 - [ ] Bullpen engine and 2023–2025 decision replay
@@ -100,4 +103,4 @@ tests/
 
 ## License
 
-Apache 2.0. See [LICENSE](LICENSE).
+Copyright 2026 Dylan Meisner. Licensed under Apache 2.0; see [LICENSE](LICENSE).
