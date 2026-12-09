@@ -13,6 +13,7 @@ Steps, in order:
      a bootstrap by game.
   4. Coors vs. away total break for four free agents, with the break the air
      alone predicts (Figure 3).
+  5. Average air at each team's home park (Figure 4).
 
 Air density for each game comes from MLB's game-time temperature and the
 park's elevation, at standard pressure (29.92 inHg) and 50% humidity.
@@ -25,7 +26,7 @@ Inputs:
 
 Outputs (in --out): pitcher_screen_2026.csv, fig1_league_air.csv,
   candidate_pitches.csv, league2026_density_slopes.csv, leavers_by_pitch.csv,
-  fig2_leavers.csv, leavers_outcomes.csv, fig3_total_break.csv
+  fig2_leavers.csv, leavers_outcomes.csv, fig3_total_break.csv, fig4_home_air.csv
 
 Usage:
     python scripts/fa_2026_analysis.py --season pitchwx_fa_2026 --data data_out --out outputs
@@ -346,6 +347,25 @@ def outcomes(moves: list[tuple], tested: set[int], seed: int = 3) -> pd.DataFram
     return summary
 
 
+# --- 5. home-park air by team -------------------------------------------------------------------
+
+def home_park_air(season: Path, ref: float) -> pd.DataFrame:
+    """Average air density at each team's main home park in 2026, % vs. the league average."""
+    games = pd.read_csv(season / "game_details_2026.csv")
+    home = pd.read_parquet(season / "statcast_2026_regular_season.parquet",
+                           columns=["game_pk", "home_team"]).drop_duplicates("game_pk")
+    a = game_air(games).merge(home, on="game_pk")
+    a = a.merge(games[["game_pk", "roof_type", "roof_closed"]], on="game_pk")
+    a["air"] = (a.rho / ref - 1) * 100
+    counts = a.groupby(["home_team", "venue_name"]).size().rename("games").reset_index()
+    main = counts.sort_values("games").drop_duplicates("home_team", keep="last")
+    a = a.merge(main[["home_team", "venue_name"]], on=["home_team", "venue_name"])
+    out = a.groupby(["home_team", "venue_name"]).agg(
+        games=("air", "size"), air=("air", "mean"), sd=("air", "std"),
+        roof_type=("roof_type", "first"), roof_closed_share=("roof_closed", "mean"))
+    return out.reset_index().sort_values("air", ascending=False)
+
+
 # --- 4. Coors vs away for four free agents ------------------------------------------------------
 
 def coors_break(p: pd.DataFrame, coef: dict[str, dict]) -> pd.DataFrame:
@@ -414,6 +434,10 @@ def main() -> None:
     outcomes(moves, tested).to_csv(args.out / "leavers_outcomes.csv")
 
     coors_break(p26, coef).round(1).to_csv(args.out / "fig3_total_break.csv", index=False)
+    home = home_park_air(args.season, ref)
+    home.round(2).to_csv(args.out / "fig4_home_air.csv", index=False)
+    print("\nHome-park air, % vs. league:")
+    print(home[["home_team", "air"]].round(1).to_string(index=False))
 
 
 if __name__ == "__main__":

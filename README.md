@@ -57,6 +57,7 @@ python scripts/two_park_analysis.py --data data_out --out outputs    # earlier v
 
 # Free agents and thin air (2026 league-wide pull from notebooks/colab_fa_2026_pull.py)
 python scripts/fa_2026_analysis.py --season pitchwx_fa_2026 --data data_out --out outputs
+python scripts/fa_2026_figures.py --out outputs --fonts fonts  # PNG figures (Barlow, OFL)
 
 # Park case studies: every pitch at one park vs. that night's air density.
 python scripts/park_case_study.py --team NYY --seasons 2023 2024 2025
@@ -82,6 +83,7 @@ src/pitchwx/
   parks.py
 scripts/      three_park_analysis.py, coors_check.py, reliever_sensitivity.py,
               reliever_sensitivity_home.py, two_park_analysis.py, fa_2026_analysis.py,
+              fa_2026_figures.py,
               german_case_study.py, park_case_study.py, fetch_game_details.py
 tests/
 ```
