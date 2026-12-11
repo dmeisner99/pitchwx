@@ -68,6 +68,12 @@ python scripts/wxoba.py --years 2026 --data pitchwx_fa_2026 pitchwx_hits_2026 \
 python scripts/wxoba.py --years 2022 2023 2024 2025 2026 --data pitchwx_wxoba_20* \
     pitchwx_fa_2026 pitchwx_hits_2026 --metars pitchwx_metars --out outputs
 
+# Movement channel: do whiffs, strikeouts and walks move with air density, within pitcher
+# and pitch type, with density split into its temperature, pressure and humidity parts?
+# Every pitch for 2022-2026 comes from notebooks/colab_pitches_pull.py.
+python scripts/movement_channel.py --years 2022 2023 2024 2025 2026 \
+    --data pitchwx_pitches_20* pitchwx_wxoba_20* pitchwx_fa_2026 --metars pitchwx_metars --out outputs
+
 # Park case studies: every pitch at one park vs. that night's air density.
 python scripts/park_case_study.py --team NYY --seasons 2023 2024 2025
 python scripts/park_case_study.py --team SEA --seasons 2023 2024 2025
@@ -75,7 +81,7 @@ python scripts/park_case_study.py --team SEA --seasons 2023 2024 2025
 
 ### Google Colab
 
-[`notebooks/fetch_game_details_colab.ipynb`](notebooks/fetch_game_details_colab.ipynb) fetches first-pitch times, field orientation and roof state for the games in your pitch CSVs. Open it in Colab from GitHub (File > Open notebook > GitHub, then search `dmeisner99/pitchwx`). [`notebooks/colab_fa_2026_pull.py`](notebooks/colab_fa_2026_pull.py) pulls every 2026 regular-season pitch and game detail for the free-agent analysis. [`notebooks/colab_hit_locations_2026.py`](notebooks/colab_hit_locations_2026.py) pulls hit coordinates and player names for wxOBA, and [`notebooks/colab_wxoba_seasons_pull.py`](notebooks/colab_wxoba_seasons_pull.py) pulls everything wxOBA needs for 2022-2025.
+[`notebooks/fetch_game_details_colab.ipynb`](notebooks/fetch_game_details_colab.ipynb) fetches first-pitch times, field orientation and roof state for the games in your pitch CSVs. Open it in Colab from GitHub (File > Open notebook > GitHub, then search `dmeisner99/pitchwx`). [`notebooks/colab_fa_2026_pull.py`](notebooks/colab_fa_2026_pull.py) pulls every 2026 regular-season pitch and game detail for the free-agent analysis. [`notebooks/colab_hit_locations_2026.py`](notebooks/colab_hit_locations_2026.py) pulls hit coordinates and player names for wxOBA, and [`notebooks/colab_wxoba_seasons_pull.py`](notebooks/colab_wxoba_seasons_pull.py) pulls everything wxOBA needs for 2022-2025, and [`notebooks/colab_pitches_pull.py`](notebooks/colab_pitches_pull.py) pulls every pitch for the movement-channel test.
 
 ## Data policy
 
@@ -92,7 +98,7 @@ src/pitchwx/
   parks.py
 scripts/      three_park_analysis.py, coors_check.py, reliever_sensitivity.py,
               reliever_sensitivity_home.py, two_park_analysis.py, fa_2026_analysis.py,
-              fa_2026_figures.py, wxoba.py,
+              fa_2026_figures.py, wxoba.py, movement_channel.py,
               german_case_study.py, park_case_study.py, fetch_game_details.py
 tests/
 ```

@@ -116,7 +116,8 @@ def game_air(games: pd.DataFrame, metars: tuple | None = None) -> pd.DataFrame:
         g.loc[outdoor, "dew_f"] = np.minimum(g.loc[outdoor, "metar_dew_f"],
                                              g.loc[outdoor, "temp_f"])
     g["rho"] = density_from_metar(g.temp_f, g.dew_f, g.alti, g.venue_elevation_ft)
-    return g[["game_pk", "venue_name", "rho", "rho_assumed", "air_source"]]
+    return g[["game_pk", "venue_name", "rho", "rho_assumed", "air_source", "temp_f", "dew_f",
+              "alti"]]
 
 
 def prepare(pitches: pd.DataFrame, games: pd.DataFrame, metars: tuple | None) -> pd.DataFrame:
