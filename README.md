@@ -60,10 +60,13 @@ python scripts/fa_2026_analysis.py --season pitchwx_fa_2026 --data data_out --ou
     --metars pitchwx_metars   # unzipped output of notebooks/colab_metar_pull.py
 python scripts/fa_2026_figures.py --out outputs --fonts fonts  # PNG figures (Barlow, OFL)
 
-# wxOBA: weather-adjusted wOBA (2026 prototype). Needs the two pulls above plus the
-# unzipped output of notebooks/colab_hit_locations_2026.py (hit coordinates, names).
-python scripts/weather_woba_2026.py --season pitchwx_fa_2026 --metars pitchwx_metars \
-    --hits pitchwx_hits_2026 --out outputs
+# wxOBA: wOBA with each ball in play's day-to-day weather luck removed. 2026 needs the
+# two pulls above plus notebooks/colab_hit_locations_2026.py; 2022-2025 come from
+# notebooks/colab_wxoba_seasons_pull.py (one zip per season).
+python scripts/wxoba.py --years 2026 --data pitchwx_fa_2026 pitchwx_hits_2026 \
+    --metars pitchwx_metars --out outputs
+python scripts/wxoba.py --years 2022 2023 2024 2025 2026 --data pitchwx_wxoba_20* \
+    pitchwx_fa_2026 pitchwx_hits_2026 --metars pitchwx_metars --out outputs
 
 # Park case studies: every pitch at one park vs. that night's air density.
 python scripts/park_case_study.py --team NYY --seasons 2023 2024 2025
@@ -72,7 +75,7 @@ python scripts/park_case_study.py --team SEA --seasons 2023 2024 2025
 
 ### Google Colab
 
-[`notebooks/fetch_game_details_colab.ipynb`](notebooks/fetch_game_details_colab.ipynb) fetches first-pitch times, field orientation and roof state for the games in your pitch CSVs. Open it in Colab from GitHub (File > Open notebook > GitHub, then search `dmeisner99/pitchwx`). [`notebooks/colab_fa_2026_pull.py`](notebooks/colab_fa_2026_pull.py) pulls every 2026 regular-season pitch and game detail for the free-agent analysis. [`notebooks/colab_hit_locations_2026.py`](notebooks/colab_hit_locations_2026.py) pulls hit coordinates and player names for wxOBA.
+[`notebooks/fetch_game_details_colab.ipynb`](notebooks/fetch_game_details_colab.ipynb) fetches first-pitch times, field orientation and roof state for the games in your pitch CSVs. Open it in Colab from GitHub (File > Open notebook > GitHub, then search `dmeisner99/pitchwx`). [`notebooks/colab_fa_2026_pull.py`](notebooks/colab_fa_2026_pull.py) pulls every 2026 regular-season pitch and game detail for the free-agent analysis. [`notebooks/colab_hit_locations_2026.py`](notebooks/colab_hit_locations_2026.py) pulls hit coordinates and player names for wxOBA, and [`notebooks/colab_wxoba_seasons_pull.py`](notebooks/colab_wxoba_seasons_pull.py) pulls everything wxOBA needs for 2022-2025.
 
 ## Data policy
 
@@ -89,7 +92,7 @@ src/pitchwx/
   parks.py
 scripts/      three_park_analysis.py, coors_check.py, reliever_sensitivity.py,
               reliever_sensitivity_home.py, two_park_analysis.py, fa_2026_analysis.py,
-              fa_2026_figures.py, weather_woba_2026.py,
+              fa_2026_figures.py, wxoba.py,
               german_case_study.py, park_case_study.py, fetch_game_details.py
 tests/
 ```
@@ -103,7 +106,8 @@ tests/
 - [x] Coors check: Rockies pitchers at Coors vs. their own road games
 - [x] Per-reliever sensitivity with a placebo-calibrated test (Coors and home parks)
 - [x] Free-agent analysis: league air screen and the Rockies leavers test (2025–2026)
-- [x] wxOBA prototype: wOBA with day-to-day air density and wind removed from each ball in play (2026)
+- [x] wxOBA: wOBA with day-to-day air density (and, experimentally, wind) removed from each ball in play, with per-player uncertainty ranges (2026)
+- [ ] wxOBA pooled over 2022-2026; a physics-informed carry model for the air adjustment
 - [ ] League-wide sensitivity study across the development parks
 - [ ] Matchup, fatigue and win-probability models
 - [ ] Bullpen engine and 2023–2025 decision replay
