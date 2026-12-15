@@ -35,6 +35,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pyarrow.parquet as pq
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fa_2026_analysis import game_air, load_metars  # noqa: E402
@@ -50,6 +51,9 @@ GROUP = {"FF": "Four-seam", "SI": "Sinker", "FC": "Cutter", "SL": "Slider", "ST"
          "SV": "Sweeper", "CU": "Curveball", "KC": "Curveball", "CS": "Curveball",
          "CH": "Changeup", "FS": "Splitter", "FO": "Splitter"}
 MIN_GAMES = 20
+# Only the columns used below (keeps five seasons of every pitch within a few GB of memory).
+NEEDED = ["game_pk", "game_type", "pitch_type", "description", "events", "zone", "pfx_x", "pfx_z",
+          "stand", "p_throws", "pitcher", "balls", "strikes", "release_speed", "release_spin_rate"]
 
 
 def find(folders: list[Path], name: str) -> Path | None:
@@ -57,7 +61,7 @@ def find(folders: list[Path], name: str) -> Path | None:
 
 
 def load(years: list[int], folders: list[Path], metar_dir: Path | None) -> pd.DataFrame:
-    frames = []
+    files = {}
     games = []
     for y in years:
         sc = (find(folders, f"statcast_{y}_pitches.parquet")
@@ -74,8 +78,7 @@ def load(years: list[int], folders: list[Path], metar_dir: Path | None) -> pd.Da
         g = g[g.groupby("venue_id").game_pk.transform("size") >= MIN_GAMES].copy()
         g["season"] = y
         games.append(g)
-        p = pd.read_parquet(sc)
-        frames.append(p[p.game_type.eq("R")] if "game_type" in p else p)
+        files[y] = sc
     g = pd.concat(games, ignore_index=True)
     g["closed"] = g.roof_closed.astype(str).str.lower().eq("true")
     g["state"] = g.venue_id.astype(int).astype(str) + np.where(g.closed, "c", "o")
@@ -94,11 +97,18 @@ def load(years: list[int], folders: list[Path], metar_dir: Path | None) -> pd.Da
     g["d_alti"] = (rho_a / rho_ref - 1) * 100
     g["d_alti"] -= g.groupby("state").d_alti.transform("mean")
     g["d_humid"] = g.d_press - g.d_alti
-    p = pd.concat(frames, ignore_index=True).merge(
-        g[["game_pk", "season", "state", "closed", "dair", "d_temp", "d_press", "d_alti",
-           "d_humid", "temp_f"]],
-        on="game_pk")
-    p = p[p.pitch_type.isin(GROUP)].copy()
+    keep = g[["game_pk", "season", "state", "closed", "dair", "d_temp", "d_press", "d_alti",
+              "d_humid", "temp_f"]]
+    frames = []
+    for y in years:  # one season at a time, joined to its games before stacking, to save memory
+        have = set(pq.read_schema(files[y]).names)
+        p = pd.read_parquet(files[y], columns=[c for c in NEEDED if c in have])
+        if "game_type" in p:
+            p = p[p.game_type.eq("R")].drop(columns="game_type")
+        frames.append(p[p.pitch_type.isin(GROUP)].merge(keep, on="game_pk"))
+        del p
+    p = pd.concat(frames, ignore_index=True)
+    del frames
     p["ptype"] = p.pitch_type.map(GROUP)
     d = p.description
     p["swing"] = d.isin(SWINGS).astype(float)
@@ -109,7 +119,7 @@ def load(years: list[int], folders: list[Path], metar_dir: Path | None) -> pd.Da
     p["in_zone"] = p.zone.between(1, 9).astype(float)
     p["move"] = np.hypot(p.pfx_x.astype(float), p.pfx_z.astype(float)) * 12
     p["same_side"] = p.stand.eq(p.p_throws).astype(float)
-    p["fe"] = (p.pitcher.astype(str) + "|" + p.pitch_type + "|" + p.season.astype(str))
+    p["fe"] = p.groupby(["pitcher", "pitch_type", "season"], sort=False).ngroup()
     return p
 
 
@@ -121,7 +131,7 @@ def fit(df: pd.DataFrame, y: str, xs: list[str], controls: list[str], fe: str = 
         ) -> pd.DataFrame:
     """Within-FE OLS of y on xs + controls; game-clustered SEs for xs."""
     cols = [y] + xs + controls
-    d = df.dropna(subset=cols)
+    d = df[cols + [fe, "game_pk"]].dropna(subset=cols)  # copy only what the fit uses
     w = within(d, cols, fe)
     X = w[xs + controls].to_numpy(float)
     Y = w[y].to_numpy(float)
@@ -161,10 +171,15 @@ def main() -> None:
              f"correlation {np.corrcoef(g.d_temp, g.d_press)[0, 1]:+.2f})", ""]
 
     p["log_move"] = np.log(p.move.where(p.move > 1).astype(float))
-    pa = p[p.events.notna() & p.events.ne("intent_walk")].copy()
+    air = ["dair", "d_temp", "d_press", "d_alti", "d_humid"]
+    pa = p.loc[p.events.notna() & p.events.ne("intent_walk"),
+               ["game_pk", "pitcher", "season", "events", "same_side"] + air].copy()
     pa["K"] = pa.events.isin({"strikeout", "strikeout_double_play"}).astype(float)
     pa["BB"] = pa.events.isin({"walk", "hit_by_pitch"}).astype(float)
-    pa["fe_pa"] = pa.pitcher.astype(str) + "|" + pa.season.astype(str)
+    pa["fe_pa"] = pa.groupby(["pitcher", "season"], sort=False).ngroup()
+    # keep only what the fits below use, so the subsets stay small
+    p = p[["game_pk", "fe", "ptype", "same_side", "swing", "whiff", "taken", "called", "in_zone",
+           "log_move", "release_speed", "release_spin_rate"] + air + controls[1:]]
     swings = p[p.swing.eq(1)]
     outside = p[p.in_zone.eq(0)]
     takes = p[p.taken.eq(1)]
