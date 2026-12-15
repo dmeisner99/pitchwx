@@ -67,6 +67,8 @@ python scripts/wxoba.py --years 2026 --data pitchwx_fa_2026 pitchwx_hits_2026 \
     --metars pitchwx_metars --out outputs
 python scripts/wxoba.py --years 2022 2023 2024 2025 2026 --data pitchwx_wxoba_20* \
     pitchwx_fa_2026 pitchwx_hits_2026 --metars pitchwx_metars --out outputs
+# Each ball is compared with its park's weather in its own season. The five-season run takes
+# about 75 minutes on two cores; --wind-reps 0 skips the experimental wind model (about half).
 
 # Movement channel: do whiffs, strikeouts and walks move with air density, within pitcher
 # and pitch type, with density split into its temperature, pressure and humidity parts?

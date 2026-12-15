@@ -3,16 +3,21 @@
 A model f estimates what a ball in play is usually worth (in wOBA units) from how it was
 hit, where, and the weather it flew through. Each ball's weather credit is its value in
 the weather it actually met minus its average value across the weather its park state
-actually had that season (or seasons):
+actually had that season:
 
-    c_i = f(x_i, w_actual) - mean over games g of the park state of f(x_i, w_g)
+    c_i = f(x_i, w_actual) - mean over that season's games g of the park state of f(x_i, w_g)
     wxOBA = wOBA - (sum of c_i) / PA
 
-The baseline is the park state's empirical weather distribution, not a single "typical
-day", so ground balls (whose value barely depends on weather) get credits near zero, the
-park's usual wind is part of its baseline, and credits are centered within each park
-state without any post-hoc shift. A park state is a park with its roof open (or no
-roof), or the same park with its roof closed, so roof decisions stay out of the credits.
+The baseline is the park state's empirical weather distribution for the ball's own season,
+not a single "typical day", so ground balls (whose value barely depends on weather) get
+credits near zero, the park's usual wind is part of its baseline, and credits are centered
+within each park state and season without any post-hoc shift. With several seasons loaded,
+air density is still measured against the park state's average over all of them, so the
+model sees the same physics every season; only the baseline is per season. The average is
+taken over --baseline-points of that season's games, picked by systematic sampling along
+air density (see baseline_weather). A park state is
+a park with its roof open (or no roof), or the same park with its roof closed, so roof
+decisions stay out of the credits.
 Altitude and climate stay in park factors; removing them here too would count them twice.
 
 Headline wxOBA uses air density only, which is checked against published ball-flight
@@ -42,12 +47,14 @@ Usage:
         --metars pitchwx_metars --out outputs
     python scripts/wxoba.py --years 2022 2023 2024 2025 2026 --data pitchwx_wxoba_20* \
         pitchwx_fa_2026 pitchwx_hits_2026 --metars pitchwx_metars --out outputs
+    Add --wind-reps 0 to skip the experimental wind model (about half the run time).
 """
 
 from __future__ import annotations
 
 import argparse
 import sys
+import time
 from pathlib import Path
 
 import numpy as np
@@ -193,12 +200,19 @@ class Design:
 
 def fit(X: np.ndarray, share: np.ndarray, w: np.ndarray, mono: list[int], cats: list[int],
         seed: int) -> HistGradientBoostingClassifier:
-    """Fractional logit: one copy weighted by the share of a home run's value, one by the rest."""
+    """Fractional logit: one copy weighted by the share of a home run's value, one by the rest.
+
+    Copies with zero weight (an out's home-run copy, a home run's other copy, and every ball
+    from a game the bootstrap left out) are dropped: they add nothing to the fit, but would
+    otherwise count toward min_samples_leaf and slow it down.
+    """
     n = len(X)
+    sw = np.r_[share * w, (1 - share) * w]
+    keep = sw > 0
     m = HistGradientBoostingClassifier(**TREES, monotonic_cst=mono, categorical_features=cats,
                                        random_state=seed)
-    return m.fit(np.vstack([X, X]), np.r_[np.ones(n), np.zeros(n)],
-                 sample_weight=np.r_[share * w, (1 - share) * w])
+    return m.fit(np.vstack([X, X])[keep], np.r_[np.ones(n), np.zeros(n)][keep],
+                 sample_weight=sw[keep])
 
 
 def ols(X: np.ndarray, y: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -255,12 +269,31 @@ def wind_reliability(b: pd.DataFrame, min_n: int = 100) -> tuple[dict, pd.DataFr
     return k, t.assign(mean_slope=mu, tau=np.sqrt(tau2))
 
 
-def ensemble(b: pd.DataFrame, g: pd.DataFrame, wind: bool, reps: int, games_per_state: int,
+def baseline_weather(wx: np.ndarray, points: int, rng: np.random.Generator) -> np.ndarray:
+    """Games (rows of dair, wind_out, wind_cross) standing in for one park state's season.
+
+    Systematic sampling: the games are sorted by air density and every (n / points)-th one
+    is taken from a random start. Every game has the same chance of being used, so averages
+    over replicates converge on the average over all games, and the picks always spread
+    across the season's range of air density, which makes each replicate far less noisy
+    than a simple random sample. Each pick is a real game, so air and wind stay paired.
+    With no more games than points, every game is used.
+    """
+    n = len(wx)
+    if n <= points:
+        return wx
+    order = np.argsort(wx[:, 0], kind="stable")
+    pos = rng.uniform(0, n / points) + np.arange(points) * (n / points)
+    return wx[order[np.minimum(pos.astype(int), n - 1)]]
+
+
+def ensemble(b: pd.DataFrame, g: pd.DataFrame, wind: bool, reps: int, points: int,
              seed: int) -> tuple[np.ndarray, np.ndarray]:
     """Per-replicate model values in actual weather, and in the park state's weather.
 
-    Each replicate: a new 5-fold split grouped by game, a bootstrap of the training games,
-    and, for the baseline, up to `games_per_state` games drawn from each park state.
+    Each replicate: a new 5-fold split grouped by game and a bootstrap of the training games.
+    The baseline scores each held-out ball in its park state's weather for its own season
+    (see baseline_weather).
     """
     states, seasons = sorted(g.state.unique()), sorted(g.season.unique())
     D = Design(b, states, seasons, wind)
@@ -268,10 +301,13 @@ def ensemble(b: pd.DataFrame, g: pd.DataFrame, wind: bool, reps: int, games_per_
     share = np.clip(b.woba_value.to_numpy(dtype=float) / top, 0, 1)
     gpk = b.game_pk.to_numpy()
     own = (b.dair.to_numpy(float), b.wind_out.to_numpy(float), b.wind_cross.to_numpy(float))
-    by_state = {s: x[["dair", "wind_out", "wind_cross"]].to_numpy(float)
-                for s, x in g.groupby("state")}
+    by_cell = {c: x[["dair", "wind_out", "wind_cross"]].to_numpy(float)
+               for c, x in g.groupby(["state", "season"])}
+    cells = list(zip(D.state, b.season.to_numpy(), strict=True))
+    cell_id, cell_keys = pd.factorize(pd.Series(cells))
     actual, base = np.zeros((reps, len(b))), np.zeros((reps, len(b)))
     for r in range(reps):
+        t0 = time.time()
         rng = np.random.default_rng(seed + r)
         folds = GroupKFold(n_splits=5, shuffle=True, random_state=seed + r)
         for train, test in folds.split(D.base, groups=gpk):
@@ -284,13 +320,12 @@ def ensemble(b: pd.DataFrame, g: pd.DataFrame, wind: bool, reps: int, games_per_
             Xtr = D.matrix(train, *(o[train] for o in own), k)
             m = fit(Xtr, share[train], w, D.mono, D.cats, seed + r)
             actual[r, test] = m.predict_proba(D.matrix(test, *(o[test] for o in own), k))[:, 1]
-            # baseline: each held-out ball in a sample of its park state's game weather
+            # baseline: each held-out ball in its park state's weather that season
             parts, owners, sizes = [], [], []
-            st = D.state[test]
-            for s in np.unique(st):
-                rows_ = test[st == s]
-                wx = by_state[s]
-                pick = wx[rng.choice(len(wx), min(games_per_state, len(wx)), replace=False)]
+            ct = cell_id[test]
+            for c in np.unique(ct):
+                rows_ = test[ct == c]
+                pick = baseline_weather(by_cell[tuple(cell_keys[c])], points, rng)
                 ng = len(pick)
                 rr = np.repeat(rows_, ng)
                 tiled = np.tile(pick, (len(rows_), 1))
@@ -302,7 +337,8 @@ def ensemble(b: pd.DataFrame, g: pd.DataFrame, wind: bool, reps: int, games_per_
             for rows_, ng in zip(owners, sizes, strict=True):
                 base[r, rows_] = pred[at:at + len(rows_) * ng].reshape(len(rows_), ng).mean(1)
                 at += len(rows_) * ng
-        print(f"    {'wind' if wind else 'air'} replicate {r + 1}/{reps}", flush=True)
+        print(f"    {'wind' if wind else 'air'} replicate {r + 1}/{reps} "
+              f"({time.time() - t0:.0f} s)", flush=True)
     return actual * top, base * top
 
 
@@ -375,17 +411,23 @@ def k_bb_check(pa: pd.DataFrame) -> list[str]:
 # ---------------------------------------------------------------- players
 def player_table(pa: pd.DataFrame, ball_idx: np.ndarray, air: np.ndarray, windc: np.ndarray,
                  who: str, team: str, names: pd.Series) -> pd.DataFrame:
-    """air, windc: per-replicate credits (reps x balls) from the air and wind models."""
+    """air, windc: per-replicate credits (reps x balls) from the air and wind models.
+    windc is None when the wind model was skipped; its columns are then left empty."""
     keys = pa.loc[ball_idx, [who, "season"]].reset_index(drop=True)
     tot_air = pd.DataFrame(air.T).groupby([keys[who], keys.season]).sum()
-    tot_wind = pd.DataFrame(windc.T).groupby([keys[who], keys.season]).sum()
+    tot_wind = (pd.DataFrame(windc.T).groupby([keys[who], keys.season]).sum()
+                if windc is not None else None)
     t = pa.groupby([who, "season"]).agg(PA=("woba_denom", "sum"), BIP=("bip", "sum"),
                                         woba=("woba_value", "mean"),
                                         team=(team, lambda s: s.value_counts().index[0]))
     t = t[t.PA >= MIN_PA]
     a = tot_air.reindex(t.index).fillna(0).to_numpy() / t.PA.to_numpy()[:, None] * 1000
-    wv = tot_wind.reindex(t.index).fillna(0).to_numpy() / t.PA.to_numpy()[:, None] * 1000
-    t = t.assign(air_pts=a.mean(1), air_sd=a.std(1, ddof=1), exp_pts=wv.mean(1))
+    if tot_wind is not None:
+        wv = tot_wind.reindex(t.index).fillna(0).to_numpy() / t.PA.to_numpy()[:, None] * 1000
+        exp_pts = wv.mean(1)
+    else:
+        exp_pts = np.full(len(t), np.nan)
+    t = t.assign(air_pts=a.mean(1), air_sd=a.std(1, ddof=1), exp_pts=exp_pts)
     t["air_lo"], t["air_hi"] = t.air_pts - 1.96 * t.air_sd, t.air_pts + 1.96 * t.air_sd
     t["wxOBA"] = t.woba - t.air_pts / 1000
     t["wind_pts"] = t.exp_pts - t.air_pts
@@ -424,7 +466,10 @@ def main() -> None:
     ap.add_argument("--metars", type=Path)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--reps", type=int, default=16)
-    ap.add_argument("--games-per-state", type=int, default=24)
+    ap.add_argument("--baseline-points", type=int, default=16,
+                    help="games per park state and season in each replicate's baseline")
+    ap.add_argument("--wind-reps", type=int, default=None,
+                    help="replicates for the experimental wind model (default --reps; 0 skips it)")
     ap.add_argument("--seed", type=int, default=SEED)
     a = ap.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
@@ -447,21 +492,27 @@ def main() -> None:
                   .round(2).to_string(index=False)]
     lines += [""] + k_bb_check(pa)
 
+    wind_reps = a.reps if a.wind_reps is None else a.wind_reps
     print("fitting air model", flush=True)
-    act_a, base_a = ensemble(b, g, False, a.reps, a.games_per_state, a.seed)
-    print("fitting wind model", flush=True)
-    act_w, base_w = ensemble(b, g, True, a.reps, a.games_per_state, a.seed + 1000)
-    air, windc = act_a - base_a, act_w - base_w
+    act_a, base_a = ensemble(b, g, False, a.reps, a.baseline_points, a.seed)
+    air, windc = act_a - base_a, None
+    if wind_reps > 0:
+        print("fitting wind model", flush=True)
+        act_w, base_w = ensemble(b, g, True, wind_reps, a.baseline_points, a.seed + 1000)
+        windc = act_w - base_w
 
     b["x_actual"], b["credit_air"] = act_a.mean(0), air.mean(0)
-    b["credit_wind_model"] = windc.mean(0)
+    b["credit_wind_model"] = windc.mean(0) if windc is not None else np.nan
     gb, fly = b.launch_angle < 10, b.launch_angle.between(20, 40)
     by_state = b.groupby("state_name").credit_air.mean() * 1000
     lines += ["", "Credits (air model), wOBA points per ball:",
               f"  ground balls (LA<10): mean |credit| {b.credit_air[gb].abs().mean() * 1000:.1f}; "
               f"fly balls (LA 20-40): {b.credit_air[fly].abs().mean() * 1000:.1f}",
               f"  park-state averages: largest |mean| {by_state.abs().max():.2f} "
-              f"({by_state.abs().idxmax()})"]
+              f"({by_state.abs().idxmax()})",
+              "  season averages: " + ", ".join(
+                  f"{y} {v:+.2f}" for y, v in (b.groupby("season").credit_air.mean() * 1000)
+                  .items())]
     o = b[~b.closed].copy()
     o["decile"] = pd.qcut(o.dair, 10, labels=False)
     cal = o.groupby("decile").agg(dair=("dair", "mean"), actual=("woba_value", "mean"),
@@ -482,7 +533,7 @@ def main() -> None:
         lines += ["", f"{label} with {MIN_PA}+ PA: n={len(t)}; air effect SD {t.air_pts.std():.1f}"
                   f" points, range {t.air_pts.min():+.1f} to {t.air_pts.max():+.1f}; "
                   f"{nz:.0%} have a 95% range that excludes zero; experimental wind effect SD "
-                  f"{t.wind_pts.std():.1f}"]
+                  + (f"{t.wind_pts.std():.1f}" if windc is not None else "not run")]
         t.to_csv(a.out / f"wxoba_{label}.csv", index=False)
     b[["game_pk", "season", "batter", "pitcher", "state_name", "launch_speed", "launch_angle",
        "spray", "dair", "tailwind", "woba_value", "x_actual", "credit_air",
