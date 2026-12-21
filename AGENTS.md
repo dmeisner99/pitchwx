@@ -21,8 +21,9 @@ contain Colab magics (`!pip`, etc.) and are not importable Python modules. `test
 holds the pytest suite.
 
 **Data policy:** this repository is code only. MLB/Statcast data is for personal,
-non-commercial use and must never be redistributed or committed. Downloaded MLB data,
-parquet files, `models/`, and most script outputs are git-ignored; keep them local.
+non-commercial use and must never be redistributed or committed. Downloaded MLB data
+(including local pull folders), parquet files, `models/`, and script outputs are
+git-ignored; keep them local.
 
 ## Install
 
@@ -129,9 +130,9 @@ Useful sanity checks when debugging:
    in one sitting.
 2. **Never commit secrets or data.** No tokens, credentials, `.env` files, local
    absolute paths, or pulled MLB/Statcast data, parquet caches, zips, or model
-   artifacts. Check `git status` and `git diff --staged` before committing. Note that
-   `.gitignore` does not yet cover every default output path (`data_out/`,
-   `pitchwx_*/`, some `outputs/*` types), so do not rely on it blindly.
+   artifacts. Check `git status` and `git diff --staged` before committing; `.gitignore`
+   covers the known pull and output paths, but new scripts can add new extensions, so
+   verify anyway.
 3. **Always run tests before committing.** Run `ruff check src tests scripts` and
    `pytest -q` before every commit/push. Do not commit with failing tests. If a command
    cannot be run in the environment (missing deps, no data), report exactly what was
@@ -140,8 +141,8 @@ Useful sanity checks when debugging:
    or IEM. Mock HTTP and use synthetic fixtures; respect the existing test suite speed.
 5. **Update tests and docs with behavior changes.** Bug fixes need a regression test;
    new features need at least a basic test and usage notes. Tick the matching
-   `ROADMAP.md` checkbox in the same PR and update `README.md` if commands, outputs, or
-   the public method change.
+   `ROADMAP.md` checkbox and add a line to `CHANGELOG.md` in the same PR; update
+   `README.md` if commands, outputs, or the public method change.
 6. **Preserve reproducibility and compatibility.** Keep existing CLI flags, output
    filenames, and public function signatures working unless a breaking change is
    intentional and documented (figures/scripts consume those CSVs). Keep seeds and
@@ -157,5 +158,5 @@ Useful sanity checks when debugging:
 - [ ] New/changed behavior covered by offline tests (or existing tests updated)
 - [ ] `ruff check src tests scripts` passes
 - [ ] `pytest -q` passes
-- [ ] Docstrings/docs updated; `ROADMAP.md` item checked off
+- [ ] Docstrings/docs updated; `ROADMAP.md` item checked off and `CHANGELOG.md` updated
 - [ ] `git status` clean of secrets, pulled data, and stray outputs

@@ -16,7 +16,7 @@ than letting a PR grow. Tag items as `[feature]`, `[bug]`, `[tech debt]`, `[test
 
 ## Now — correctness, data safety, and foundations
 
-- [ ] `[bug]` Harden `.gitignore` for local data and derived artifacts: add `data_out/`,
+- [x] `[bug]` Harden `.gitignore` for local data and derived artifacts: add `data_out/`,
   `pitchwx_*/`, `notebooks/*.zip`, `outputs/*.parquet`, `outputs/*.txt`, and
   `outputs/*.png` so pulled MLB data and script outputs are never committed by accident.
 - [ ] `[bug]` Preserve an unknown roof state instead of treating it as open. In
