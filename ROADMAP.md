@@ -17,8 +17,9 @@ than letting a PR grow. Tag items as `[feature]`, `[bug]`, `[tech debt]`, `[test
 ## Now — correctness, data safety, and foundations
 
 - [x] `[bug]` Harden `.gitignore` for local data and derived artifacts: add `data_out/`,
-  `pitchwx_*/`, `notebooks/*.zip`, `outputs/*.parquet`, `outputs/*.txt`, and
-  `outputs/*.png` so pulled MLB data and script outputs are never committed by accident.
+  `pitchwx_*/`, `pitchwx_*.zip`, `notebooks/*.zip`, `outputs/*.parquet`,
+  `outputs/*.txt`, and `outputs/*.png` so pulled MLB data and script outputs are never
+  committed by accident.
 - [ ] `[bug]` Preserve an unknown roof state instead of treating it as open. In
   `ingest/gamefeed.py`, `game_context()` returns `roof_closed=False` when
   `weather.condition` is missing; CSV loaders in `three_park_analysis.py`,

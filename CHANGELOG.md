@@ -6,5 +6,5 @@ All notable changes to PitchWX are documented here. Format follows
 ## Unreleased
 
 - Hardened `.gitignore` to exclude local pulls (`data_out/`, `pitchwx_*/`,
-  `notebooks/*.zip`) and generated outputs (`outputs/*.parquet`, `outputs/*.txt`,
-  `outputs/*.png`).
+  `pitchwx_*.zip`, `notebooks/*.zip`) and generated outputs (`outputs/*.parquet`,
+  `outputs/*.txt`, `outputs/*.png`).

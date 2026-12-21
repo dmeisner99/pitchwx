@@ -13,6 +13,7 @@ IGNORED = [
     "data_out/col_all_2023_2026_pitches.csv",
     "pitchwx_metars_2025/metars_2025.csv",
     "pitchwx_fa_2026/statcast_2026_regular_season.parquet",
+    "pitchwx_fa_2026.zip",
     "notebooks/pitchwx_fa_2026.zip",
     "outputs/pitcher_screen_2026.csv",
     "outputs/wxoba_balls.parquet",

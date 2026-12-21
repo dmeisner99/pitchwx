@@ -3,6 +3,7 @@
 /data/
 data_out/
 pitchwx_*/
+pitchwx_*.zip
 *.parquet
 notebooks/*.zip
 outputs/*.csv
