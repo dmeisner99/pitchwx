@@ -15,3 +15,6 @@ All notable changes to PitchWX are documented here. Format follows
 - Use `roof_closed_flag()` in the remaining analysis loaders (`game_air`,
   `movement_channel.py`, `wxoba.py`, `park_case_study.py`); unknown roof state explicitly
   falls back to outdoor conditions.
+- Added `weather/match.py` and `scripts/match_pitches_to_metars.py` to match every pitch
+  in the private `pitchwx-data` repo to its preceding METAR, with primary/backup station
+  fallback, raw `metar_*` fields, roof handling, and offline tests.

@@ -34,7 +34,9 @@ def approx_pitch_time(pitches: pd.DataFrame, schedule: pd.DataFrame) -> pd.Serie
     return df["start_utc"] + pd.to_timedelta(half * MINUTES_PER_HALF_INNING, unit="min")
 
 
-def _pitch_times(pitches, schedule, exact_times):
+def pitch_times(pitches: pd.DataFrame, schedule: pd.DataFrame,
+                exact_times: pd.DataFrame | None = None) -> pd.Series:
+    """Pitch timestamps: exact feed times when given, else first pitch + inning offset."""
     approx = approx_pitch_time(pitches, schedule).set_axis(pitches.index)
     approx = approx.astype("datetime64[ns, UTC]")
     if exact_times is None or exact_times.empty:
@@ -60,7 +62,7 @@ def attach_weather(pitches: pd.DataFrame, schedule: pd.DataFrame, obs: pd.DataFr
                  feed's cf_bearing_deg, which override parks.csv when present
     """
     out = pitches.copy()
-    out["pitch_time_utc"] = _pitch_times(out, schedule, exact_times)
+    out["pitch_time_utc"] = pitch_times(out, schedule, exact_times)
     out = out[out["pitch_time_utc"].notna()].sort_values("pitch_time_utc")
     wx = obs.assign(obs_time_utc=obs["obs_time_utc"].astype("datetime64[ns, UTC]"))
     out = pd.merge_asof(out, wx.sort_values("obs_time_utc"), left_on="pitch_time_utc",

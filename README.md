@@ -79,6 +79,9 @@ python scripts/movement_channel.py --years 2022 2023 2024 2025 2026 \
 # Park case studies: every pitch at one park vs. that night's air density.
 python scripts/park_case_study.py --team NYY --seasons 2023 2024 2025
 python scripts/park_case_study.py --team SEA --seasons 2023 2024 2025
+
+# Match every pitch in the private pitchwx-data repo to its corresponding METAR:
+python scripts/match_pitches_to_metars.py --data ../pitchwx-data --out outputs
 ```
 
 ### Google Colab
@@ -94,14 +97,15 @@ This repository contains **code only**. MLB's terms of use allow Statcast and ot
 ```
 src/pitchwx/
   ingest/     statcast.py, schedule.py and gamefeed.py (MLB Stats API), metar.py (IEM)
-  weather/    density.py, wind.py, observations.py, join.py
+  weather/    density.py, wind.py, observations.py, join.py, match.py
   data/       parks.csv, dev_parks.csv
   analysis.py   movement-vs-density statistics (baselines, clustered OLS, pooling)
   parks.py
 scripts/      three_park_analysis.py, coors_check.py, reliever_sensitivity.py,
               reliever_sensitivity_home.py, two_park_analysis.py, fa_2026_analysis.py,
               fa_2026_figures.py, wxoba.py, movement_channel.py,
-              german_case_study.py, park_case_study.py, fetch_game_details.py
+              german_case_study.py, park_case_study.py, fetch_game_details.py,
+              match_pitches_to_metars.py
 tests/
 ```
 

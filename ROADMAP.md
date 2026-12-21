@@ -72,6 +72,10 @@ than letting a PR grow. Tag items as `[feature]`, `[bug]`, `[tech debt]`, `[test
 - [ ] `[tech debt]` Add a lightweight input-schema validator for the columns each pipeline
   expects from Statcast, `game_details_*.csv`, `metars_*.csv`, and hit-location files, so
   missing pull outputs fail with an actionable error instead of a deep `KeyError`.
+- [x] `[feature]` Add `scripts/match_pitches_to_metars.py` (backed by
+  `weather/match.py`) to match every pitch in the private `pitchwx-data` repo to its
+  preceding METAR, with primary/backup station fallback, raw `metar_*` columns, roof
+  handling, and synthetic/CLI tests.
 
 ## Next — sensitivity models, data pipeline, and first decision tools
 
