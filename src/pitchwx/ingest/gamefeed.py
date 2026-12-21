@@ -70,6 +70,11 @@ def parse_roof_closed(values: pd.Series) -> pd.Series:
     return out
 
 
+def roof_closed_flag(values: pd.Series) -> pd.Series:
+    """Boolean roof-closed flag for analysis; missing/unknown falls back to outdoor."""
+    return parse_roof_closed(values).fillna(False).astype(bool)
+
+
 def pitch_times(feed: dict) -> pd.DataFrame:
     """One row per pitch, keyed to Statcast's (at_bat_number, pitch_number)."""
     pk = feed.get("gameData", {}).get("game", {}).get("pk")

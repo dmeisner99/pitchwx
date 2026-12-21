@@ -12,3 +12,6 @@ All notable changes to PitchWX are documented here. Format follows
   feed condition as an open roof; retractable-roof pitches remain blank without on-site
   observations. Notebook pull scripts now emit blank `roof_closed` when the condition is
   missing.
+- Use `roof_closed_flag()` in the remaining analysis loaders (`game_air`,
+  `movement_channel.py`, `wxoba.py`, `park_case_study.py`); unknown roof state explicitly
+  falls back to outdoor conditions.

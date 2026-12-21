@@ -40,6 +40,7 @@ import pyarrow.parquet as pq
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fa_2026_analysis import game_air, load_metars  # noqa: E402
 
+from pitchwx.ingest.gamefeed import roof_closed_flag  # noqa: E402
 from pitchwx.weather.density import density_from_metar  # noqa: E402
 
 SWINGS = {"swinging_strike", "swinging_strike_blocked", "foul", "foul_tip", "hit_into_play",
@@ -80,7 +81,7 @@ def load(years: list[int], folders: list[Path], metar_dir: Path | None) -> pd.Da
         games.append(g)
         files[y] = sc
     g = pd.concat(games, ignore_index=True)
-    g["closed"] = g.roof_closed.astype(str).str.lower().eq("true")
+    g["closed"] = roof_closed_flag(g.roof_closed)  # unknown falls back to outdoor
     g["state"] = g.venue_id.astype(int).astype(str) + np.where(g.closed, "c", "o")
     # Split each game's density into a temperature part and a pressure + humidity part.
     ref = g.groupby("state")[["temp_f", "dew_f", "alti"]].transform("mean")
