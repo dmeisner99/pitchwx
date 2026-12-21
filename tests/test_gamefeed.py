@@ -3,7 +3,12 @@ import copy
 import pandas as pd
 import pytest
 
-from pitchwx.ingest.gamefeed import game_context, parse_roof_closed, pitch_times
+from pitchwx.ingest.gamefeed import (
+    game_context,
+    parse_roof_closed,
+    pitch_times,
+    roof_closed_flag,
+)
 from pitchwx.weather.join import attach_weather
 from pitchwx.weather.observations import from_metar
 
@@ -58,6 +63,12 @@ def test_parse_roof_closed_preserves_unknown_values():
     assert parsed.iloc[2:5].isna().all()
     assert bool(parsed.iloc[5]) is True
     assert bool(parsed.iloc[6]) is False
+
+
+def test_roof_closed_flag_falls_back_to_outdoor_for_unknown():
+    flag = roof_closed_flag(pd.Series(["true", "false", None, "", "unknown"]))
+    assert flag.dtype == bool
+    assert flag.tolist() == [True, False, False, False, False]
 
 
 def test_pitch_times_match_statcast_keys():
