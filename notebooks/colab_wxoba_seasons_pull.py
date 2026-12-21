@@ -250,7 +250,8 @@ def pull_games(year, out, game_pks):
             "cf_bearing_deg": venue.get("location", {}).get("azimuthAngle"),
             "roof_type": venue.get("fieldInfo", {}).get("roofType"),
             "mlb_weather_condition": cond, "mlb_temp_f": wx.get("temp"),
-            "mlb_wind": wx.get("wind"), "roof_closed": cond.lower() in {"roof closed", "dome"},
+            "mlb_wind": wx.get("wind"),
+            "roof_closed": cond.lower() in {"roof closed", "dome"} if cond else None,
             "first_pitch_utc": first_pitch(feed)})
         if i % 100 == 0:  # save progress so a disconnect doesn't lose it
             pd.concat([done, pd.DataFrame(rows)], ignore_index=True).to_csv(path, index=False)

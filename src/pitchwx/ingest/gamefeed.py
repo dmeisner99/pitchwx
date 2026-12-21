@@ -25,7 +25,11 @@ def fetch_feed(game_pk: int, timeout: int = 60) -> dict:
 
 
 def game_context(feed: dict) -> dict:
-    """Venue geometry, roof state and the official game-time weather line."""
+    """Venue geometry, roof state and the official game-time weather line.
+
+    roof_closed is None when the feed has no weather condition, so callers do not
+    mistake a missing roof state for an open roof.
+    """
     gd = feed.get("gameData", {})
     venue = gd.get("venue", {})
     loc = venue.get("location", {})
@@ -42,8 +46,28 @@ def game_context(feed: dict) -> dict:
         "weather_condition": condition,
         "weather_temp_f": pd.to_numeric(wx.get("temp"), errors="coerce"),
         "weather_wind": wx.get("wind"),
-        "roof_closed": condition.lower() in CLOSED_CONDITIONS,
+        "roof_closed": condition.lower() in CLOSED_CONDITIONS if condition else None,
     }
+
+
+def parse_roof_closed(values: pd.Series) -> pd.Series:
+    """Normalize roof_closed CSV/feed values to nullable booleans.
+
+    Missing, empty, and unrecognized values become <NA> instead of False, so an
+    unknown roof state is never treated as an open roof.
+    """
+    s = values if isinstance(values, pd.Series) else pd.Series(values)
+    if pd.api.types.is_bool_dtype(s.dtype):
+        return s.astype("boolean")
+    out = pd.Series(pd.NA, index=s.index, dtype="boolean")
+    if pd.api.types.is_numeric_dtype(s.dtype):
+        out[s.eq(1).fillna(False)] = True
+        out[s.eq(0).fillna(False)] = False
+        return out
+    text = s.astype("string").str.strip().str.lower()
+    out[text.isin({"true", "1", "yes", "y", "t"}).fillna(False)] = True
+    out[text.isin({"false", "0", "no", "n", "f"}).fillna(False)] = False
+    return out
 
 
 def pitch_times(feed: dict) -> pd.DataFrame:

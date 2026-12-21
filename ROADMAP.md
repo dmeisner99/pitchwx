@@ -20,12 +20,16 @@ than letting a PR grow. Tag items as `[feature]`, `[bug]`, `[tech debt]`, `[test
   `pitchwx_*/`, `pitchwx_*.zip`, `notebooks/*.zip`, `outputs/*.parquet`,
   `outputs/*.txt`, and `outputs/*.png` so pulled MLB data and script outputs are never
   committed by accident.
-- [ ] `[bug]` Preserve an unknown roof state instead of treating it as open. In
+- [x] `[bug]` Preserve an unknown roof state instead of treating it as open. In
   `ingest/gamefeed.py`, `game_context()` returns `roof_closed=False` when
   `weather.condition` is missing; CSV loaders in `three_park_analysis.py`,
   `coors_check.py`, and `two_park_analysis.py` also turn missing values into `False`.
   Return a missing/unknown marker, keep retractable-roof pitches blank in
   `weather/join.py` unless on-site data exists, and add tests for the unknown case.
+- [ ] `[bug]` Preserve unknown roof states in the remaining analysis loaders:
+  replace `.eq("true")` parsing in `fa_2026_analysis.game_air`, `movement_channel.py`,
+  `wxoba.py`, and `park_case_study.py` with `parse_roof_closed()`, and define the
+  unknown-roof policy for indoor humidity and park-state labels.
 - [ ] `[bug]` Guard `wxoba.py` against `--reps 1` (uncertainty columns become `NaN` via
   `ddof=1`, and `stability()` splits replicates in half). Validate `--reps >= 2` or skip
   uncertainty output with a clear message; add a CLI/unit test.

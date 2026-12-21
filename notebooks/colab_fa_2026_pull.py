@@ -91,7 +91,7 @@ for i, pk in enumerate(todo, 1):
         "mlb_weather_condition": cond,
         "mlb_temp_f": wx.get("temp"),
         "mlb_wind": wx.get("wind"),
-        "roof_closed": cond.lower() in {"roof closed", "dome"},
+        "roof_closed": cond.lower() in {"roof closed", "dome"} if cond else None,
         "first_pitch_utc": first_pitch(feed),
     })
     if i % 100 == 0:  # save progress so a disconnect doesn't lose it
