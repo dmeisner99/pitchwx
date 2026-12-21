@@ -27,6 +27,7 @@ import numpy as np
 import pandas as pd
 
 from pitchwx.analysis import EXCLUDED_PITCH_TYPES, PITCH_GROUPS, clustered_ols
+from pitchwx.ingest.gamefeed import parse_roof_closed
 from pitchwx.weather.density import density_from_metar
 from pitchwx.weather.join import attach_weather
 from pitchwx.weather.observations import dewpoint_from_rh, from_metar
@@ -41,7 +42,7 @@ def load(data: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
     games = games.drop_duplicates("game_pk")
     games["start_utc"] = pd.to_datetime(games["first_pitch_utc"], utc=True)
     games["temp_f"] = pd.to_numeric(games["mlb_temp_f"], errors="coerce")
-    games["roof_closed"] = games["roof_closed"].astype(str).str.lower().eq("true")
+    games["roof_closed"] = parse_roof_closed(games["roof_closed"])
 
     p = pd.read_csv(data / "col_all_2023_2026_pitches.csv")
     top = p["inning_topbot"].str.lower().eq("top")
@@ -50,7 +51,8 @@ def load(data: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
     p = p.dropna(subset=["pfx_x", "pfx_z"])
     p = p.merge(games[["game_pk", "venue_name", "venue_elevation_ft", "roof_closed", "temp_f"]],
                 on="game_pk")
-    p = p[~p["roof_closed"] & p["venue_elevation_ft"].notna() & p["temp_f"].notna()].copy()
+    open_roof = p["roof_closed"].eq(False).fillna(False).astype(bool)
+    p = p[open_roof & p["venue_elevation_ft"].notna() & p["temp_f"].notna()].copy()
     p["season"] = pd.to_datetime(p["game_date"]).dt.year
     p["coors"] = p["venue_name"].eq("Coors Field")
     return p, games

@@ -11,7 +11,8 @@ Roof handling (parks.csv `roof`):
 - retractable / dome: airport observations say nothing about conditions
              under a closed roof, so those pitches are left blank unless
              on-site observations exist. Retractable parks with the roof
-             open (per the game feed) are treated as open.
+             open (per the game feed) are treated as open; a missing roof
+             state counts as unknown, not open.
 """
 
 from __future__ import annotations

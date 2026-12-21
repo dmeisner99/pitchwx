@@ -40,6 +40,7 @@ from pitchwx.analysis import (
     filter_pitches,
     inverse_variance_pool,
 )
+from pitchwx.ingest.gamefeed import parse_roof_closed
 from pitchwx.weather.join import attach_weather
 from pitchwx.weather.observations import from_metar
 
@@ -61,7 +62,7 @@ def load_games(data: Path) -> pd.DataFrame:
     games = pd.concat([pd.read_csv(f) for f in sorted(data.glob("game_details*.csv"))])
     games = games.drop_duplicates("game_pk")
     games["start_utc"] = pd.to_datetime(games["first_pitch_utc"], utc=True)
-    games["roof_closed"] = games["roof_closed"].astype(str).str.lower().eq("true")
+    games["roof_closed"] = parse_roof_closed(games["roof_closed"])
     return games
 
 
@@ -107,7 +108,8 @@ def roof_comparison(sea: pd.DataFrame) -> str:
     month = add_month_deviations(sea)
     season = add_deviations(sea)
     for label, d in [("same-month baselines", month), ("full-season baselines", season)]:
-        fb = d[d["pitch_type"].isin({"FF", "SI"})]
+        fb = d[d["pitch_type"].isin({"FF", "SI"}) & d["roof_closed"].notna()].copy()
+        fb["roof_closed"] = fb["roof_closed"].astype(bool)
         lo, hi = fb.loc[fb["roof_closed"], "air_density"].quantile([0.1, 0.9])
         m = fb[fb["air_density"].between(lo, hi)]
         games = m.groupby(["roof_closed", "game_pk"])["move_pct"].mean()

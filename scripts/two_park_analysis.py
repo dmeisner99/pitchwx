@@ -32,6 +32,7 @@ from pitchwx.analysis import (
     filter_pitches,
     inverse_variance_pool,
 )
+from pitchwx.ingest.gamefeed import parse_roof_closed
 from pitchwx.weather.join import attach_weather
 from pitchwx.weather.observations import from_metar
 
@@ -61,7 +62,7 @@ def main() -> None:
 
     games = pd.read_csv(args.data / "game_details.csv")
     games["start_utc"] = pd.to_datetime(games["first_pitch_utc"], utc=True)
-    games["roof_closed"] = games["roof_closed"].astype(str).str.lower().eq("true")
+    games["roof_closed"] = parse_roof_closed(games["roof_closed"])
     metars = pd.read_csv(args.data / "iem_metars_lga_bfi_oak_2023_2026.csv")
     metars["valid"] = pd.to_datetime(metars["valid"], utc=True)
 
@@ -91,7 +92,9 @@ def main() -> None:
     print(pooled.round(2).to_string(index=False))
 
     # Seattle roof comparison on nights with overlapping air density
-    fb = parks["SEA"][parks["SEA"]["pitch_type"].isin({"FF", "SI"})]
+    fb = parks["SEA"][parks["SEA"]["pitch_type"].isin({"FF", "SI"})
+                      & parks["SEA"]["roof_closed"].notna()].copy()
+    fb["roof_closed"] = fb["roof_closed"].astype(bool)
     lo, hi = fb.loc[fb["roof_closed"], "air_density"].quantile([0.1, 0.9])
     m = fb[fb["air_density"].between(lo, hi)]
     by_game = m.groupby(["roof_closed", "game_pk"])["move_pct"].mean()
