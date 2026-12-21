@@ -9,7 +9,13 @@ from pitchwx.weather.density import (
     station_pressure_hpa,
 )
 from pitchwx.weather.join import attach_weather
-from pitchwx.weather.observations import dewpoint_from_rh, from_metar, from_onsite_csv
+from pitchwx.weather.observations import (
+    STANDARD_COLUMNS,
+    dewpoint_from_rh,
+    from_metar,
+    from_onsite_csv,
+    prefer_onsite,
+)
 from pitchwx.weather.wind import field_components
 
 
@@ -65,6 +71,26 @@ def test_onsite_csv(tmp_path):
     obs = from_onsite_csv(p)
     assert obs.loc[0, "source"] == "onsite:kestrel"
     assert obs.loc[0, "station_pressure_hpa"] == pytest.approx(29.90 * 33.8639)
+
+
+def test_prefer_onsite_fills_only_outside_the_onsite_span():
+    def frame(times, source):
+        rows = []
+        for t in times:
+            rows.append({"obs_time_utc": pd.Timestamp(t), "temp_c": 20.0, "dewpoint_c": 10.0,
+                         "station_pressure_hpa": 1013.0, "wind_from_deg": 180.0,
+                         "wind_speed_mph": 5.0, "source": source})
+        return pd.DataFrame(rows)[STANDARD_COLUMNS]
+
+    onsite = frame(["2025-06-01T01:00Z", "2025-06-01T03:00Z"], "onsite:kestrel")
+    metar = frame(["2025-06-01T00:00Z", "2025-06-01T01:30Z",
+                   "2025-06-01T02:00Z", "2025-06-01T04:00Z"], "metar:TEST")
+    out = prefer_onsite(onsite, metar)
+    # 01:30Z and 02:00Z fall inside the on-site span, so they are not used (gaps stay gaps).
+    assert out["obs_time_utc"].dt.strftime("%H:%M").tolist() == ["00:00", "01:00", "03:00", "04:00"]
+    assert out["source"].tolist() == ["metar:TEST", "onsite:kestrel",
+                                      "onsite:kestrel", "metar:TEST"]
+    assert prefer_onsite(None, metar) is metar
 
 
 def _toy(roof: str):
