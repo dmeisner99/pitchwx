@@ -1,8 +1,17 @@
 # MLB data may be stored for personal, non-commercial use only and must not be
 # redistributed. Everything pulled from Statcast/Baseball Savant stays local.
 /data/
+data_out/
+pitchwx_*/
+pitchwx_*.zip
 *.parquet
+notebooks/*.zip
 outputs/*.csv
+
+# Script outputs stay local; reproduce them with the scripts instead of committing.
+outputs/*.parquet
+outputs/*.txt
+outputs/*.png
 
 # Fitted per-pitcher weather coefficients stay private for now.
 /models/
