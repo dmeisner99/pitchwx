@@ -20,6 +20,12 @@ LIDOM_GAME_TYPES = "R,L"
 DEFAULT_MOVEMENT_COEF = 1.00
 MIN_PITCH_TYPE_BASELINE = 25
 
+# Game-time MLB outdoor density baselines used only as context in LIDOM reports.
+# 1.190 kg/m3 is the mean for outdoor MLB parks below 100 ft elevation, 2022-2026
+# (4,092 games). 0.982 kg/m3 is Coors Field over the same period (403 games).
+MLB_SEA_LEVEL_RHO = 1.190
+COORS_RHO = 0.982
+
 PARK_COLUMNS = [
     "venue_id", "park", "city", "teams", "station", "backup_station",
     "elevation_ft", "home_lat", "home_lon", "cf_bearing_deg", "roof", "notes",

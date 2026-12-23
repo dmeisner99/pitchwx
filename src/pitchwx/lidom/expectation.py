@@ -11,13 +11,17 @@ Velocity expectation is simply the pitcher's mean start_speed (no air term).
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pandas as pd
 
 from .config import DEFAULT_MOVEMENT_COEF, MIN_PITCH_TYPE_BASELINE, movement_coefficient
 
 
 def pitcher_baselines(
-    pitches: pd.DataFrame, min_pitches: int = MIN_PITCH_TYPE_BASELINE
+    pitches: pd.DataFrame,
+    min_pitches: int = MIN_PITCH_TYPE_BASELINE,
+    coef: float | None = None,
 ) -> pd.DataFrame:
     """Per pitcher x pitch type movement and velocity baselines."""
     columns = [
@@ -29,16 +33,61 @@ def pitcher_baselines(
     df = pitches
     if "pitch_type" not in df.columns:
         return pd.DataFrame(columns=columns)
+    df = df.copy()
+    df["movement_in"] = pd.to_numeric(df["movement_in"], errors="coerce")
+    df["start_speed"] = pd.to_numeric(df["start_speed"], errors="coerce")
+    df["extension"] = (
+        pd.to_numeric(df["extension"], errors="coerce")
+        if "extension" in df
+        else pd.Series(float("nan"), index=df.index)
+    )
+    if "dair_pct" in df.columns:
+        c = movement_coefficient() if coef is None else float(coef)
+        dair = pd.to_numeric(df["dair_pct"], errors="coerce").fillna(0.0)
+        df["air_neutral_movement"] = df["movement_in"] / (1.0 + c * dair / 100.0)
+        movement_column = "air_neutral_movement"
+    else:
+        movement_column = "movement_in"
     grouped = df.dropna(subset=["pitcher_id", "pitch_type"]).groupby(
         ["pitcher_id", "pitch_type"], as_index=False
     ).agg(
         pitcher_name=("pitcher_name", "first"),
         pitches=("pitch_type", "size"),
-        baseline_movement_in=("movement_in", "mean"),
+        baseline_movement_in=(movement_column, "mean"),
         baseline_speed_mph=("start_speed", "mean"),
         baseline_extension_in=("extension", "mean"),
     )
     return grouped[grouped["pitches"] >= min_pitches][columns].reset_index(drop=True)
+
+
+def load_season_baselines(
+    season: int, data_dir: str | Path, coef: float | None = None,
+) -> pd.DataFrame:
+    """Load a season's pitches and game air, join, and build baselines."""
+    folder = Path(data_dir)
+    pitches_path = folder / f"lidom_pitches_{season}.parquet"
+    air_path = folder / f"lidom_game_air_{season}.parquet"
+    if not pitches_path.exists():
+        raise SystemExit(f"Missing {pitches_path}; run scripts/lidom_backfill.py first")
+    if not air_path.exists():
+        raise SystemExit(f"Missing {air_path}; run scripts/lidom_backfill.py first")
+    pitch_df = pd.read_parquet(pitches_path)
+    air_df = pd.read_parquet(air_path)
+    if "air_segment" not in pitch_df.columns:
+        pitch_df["air_segment"] = 0
+    if "air_segment" not in air_df.columns:
+        air_df["air_segment"] = 0
+    pitch_df["air_segment"] = pd.to_numeric(pitch_df["air_segment"], errors="coerce").fillna(0)
+    air_df["air_segment"] = pd.to_numeric(air_df["air_segment"], errors="coerce").fillna(0)
+    keep = ["game_pk", "air_segment"]
+    if "dair_pct" in air_df.columns:
+        keep.append("dair_pct")
+    joined = pitch_df.merge(
+        air_df[keep].drop_duplicates(["game_pk", "air_segment"]),
+        on=["game_pk", "air_segment"],
+        how="left",
+    )
+    return pitcher_baselines(joined, coef=coef)
 
 
 def expected_movement(
@@ -73,6 +122,7 @@ __all__ = [
     "DEFAULT_MOVEMENT_COEF",
     "expected_movement",
     "expected_velocity",
+    "load_season_baselines",
     "look_up_baseline",
     "pitcher_baselines",
 ]

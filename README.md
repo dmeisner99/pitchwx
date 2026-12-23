@@ -154,6 +154,27 @@ The backfill uses airport station elevation as a provisional fallback when
 `lidom_parks.csv` has no `elevation_ft` (warning once per park); fill in the park values
 before treating absolute air density as final.
 
+### Pregame air report
+
+The pregame workflow runs at minute 37, hours 16–22 UTC, during October–February
+(the `lidom_pregame.yml` schedule). It restores the private data snapshot, then
+anchors one report window to the most recent `hh:37` UTC slot so delayed runs do
+not send duplicate or missing game reports. Use `--all` for a manual report of every
+remaining game on a date.
+
+```bash
+export PITCHWX_DATA_DIR=~/pitchwx_data_private
+python scripts/lidom_backfill.py --season 2026
+python scripts/lidom_pregame.py --date 2026-12-27 --all --dry-run
+```
+
+Set `ALERT_WEBHOOK_URL` to send each game's English and Spanish report to a private
+Discord- or Slack-compatible webhook. `DEEPSEEK_API_KEY` is optional: without it,
+the grounded deterministic template is used. `DEEPSEEK_MODEL` defaults to
+`deepseek-flash`. In GitHub Actions, report text and player names are never written
+to public logs; only slot counts, send counts, narration paths and warnings are
+logged. The workflow never pushes the private data repository.
+
 ## Data sources and terms
 
 This repository contains **code only**. Do not commit downloaded game data or secrets.

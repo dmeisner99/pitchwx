@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import math
 import sys
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -15,8 +15,12 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import lidom_backfill as backfill  # noqa: E402
 import lidom_movement as movement  # noqa: E402
+import lidom_pregame as pregame  # noqa: E402
 
-from pitchwx.lidom import statsapi  # noqa: E402
+from pitchwx.lidom import (
+    expectation,  # noqa: E402
+    statsapi,  # noqa: E402
+)
 from pitchwx.weather.density import density_from_metar  # noqa: E402
 
 FIXTURE = Path(__file__).parent / "fixtures" / "lidom_feed.json"
@@ -538,3 +542,135 @@ def test_fit_ignores_degenerate_control_warnings():
         out = movement.fit(df, "y", ["x"], ["degenerate"], "fe")
     assert list(out["term"]) == ["x"]
     assert np.all(np.isfinite(out["se"]))
+
+
+def test_pregame_slot_window_and_delayed_run():
+    starts = [
+        "2026-12-20T20:00:00Z", "2026-12-20T21:00:00Z",
+        "2026-12-20T22:00:00Z", "2026-12-20T23:00:00Z",
+        "2026-12-20T23:15:00Z",
+    ]
+    for start_text in starts:
+        start = pd.Timestamp(start_text)
+        # One 40-minute-late run cannot place the game in more than one slot.
+        schedule = pd.DataFrame([{
+            "game_pk": 1, "start_utc": start,
+            "status": "Scheduled", "venue_id": 3049,
+        }])
+        hits = 0
+        for run in (start - timedelta(minutes=105), start - timedelta(minutes=65),
+                    start - timedelta(minutes=25), start + timedelta(minutes=15)):
+            hits += len(pregame.games_in_slot(schedule, run.to_pydatetime()))
+        assert hits >= 1
+
+    for start_text in starts:
+        start = pd.Timestamp(start_text)
+        schedule = pd.DataFrame([{
+            "game_pk": 1, "start_utc": start,
+            "status": "Scheduled", "venue_id": 3049,
+        }])
+        selected_runs = []
+        for minute in range(0, 24 * 60, 5):
+            run = pd.Timestamp("2026-12-20T00:00:00Z") + timedelta(minutes=minute)
+            if not pregame.games_in_slot(schedule, run.to_pydatetime()).empty:
+                selected_runs.append(run)
+        assert len(set(pregame.slot_start(r.to_pydatetime()) for r in selected_runs)) == 1
+
+
+def test_air_neutral_baseline_recovers_neutral_movement():
+    rows = []
+    neutral = 14.0
+    for dair in (-4.0, 0.0, 3.0):
+        for _ in range(30):
+            rows.append({
+                "pitcher_id": 1, "pitcher_name": "Synthetic",
+                "pitch_type": "FF", "movement_in": neutral * (1.0 + 0.01 * dair),
+                "start_speed": 94.0, "dair_pct": dair,
+            })
+    base = expectation.pitcher_baselines(pd.DataFrame(rows), min_pitches=25, coef=1.0)
+    assert base.iloc[0]["baseline_movement_in"] == pytest.approx(neutral, rel=1e-6)
+
+    plain = pd.DataFrame({
+        "pitcher_id": [1] * 30, "pitcher_name": ["Synthetic"] * 30,
+        "pitch_type": ["FF"] * 30, "movement_in": [12.0] * 15 + [16.0] * 15,
+        "start_speed": [94.0] * 30,
+    })
+    plain_base = expectation.pitcher_baselines(plain, min_pitches=25)
+    assert plain_base.iloc[0]["baseline_movement_in"] == pytest.approx(14.0)
+
+
+def test_pregame_report_facts_wind_and_mlb_context():
+    park = pd.Series({
+        "venue_id": 3049, "park": "Synthetic Park",
+        "cf_bearing_deg": 40.0, "elevation_ft": 167.0,
+    })
+    game = pd.Series({
+        "start_utc": pd.Timestamp("2026-12-27T21:00:00Z"),
+        "home_probable_pitcher_id": 1,
+        "home_probable_pitcher": "Home Starter",
+        "away_probable_pitcher_id": np.nan,
+        "away_probable_pitcher": np.nan,
+    })
+    live = {
+        "station": "MDJB", "report_time_utc": "2026-12-27T20:45:00Z",
+        "temp_f": 80.0, "dewpoint_f": 70.0, "altimeter_inhg": 29.9,
+        "rho": 1.18, "elevation_source": "park",
+        "wind_from_deg": 90.0, "wind_speed_kt": 10.0,
+    }
+    baselines = pd.DataFrame([{
+        "pitcher_id": 1, "pitcher_name": "Home Starter", "pitch_type": "FF",
+        "pitches": 30, "baseline_movement_in": 14.0,
+        "baseline_speed_mph": 94.0,
+    }])
+    facts = pregame.build_report_facts(
+        game, live, park, 1.20, 12, False, baselines, 1.0
+    )
+    assert facts["dair_pct"] == pytest.approx(-1.7)
+    assert facts["wind"]["field_relative_available"]
+    assert "mlb_context" in facts
+    assert facts["starters"][0]["pitch_lines"][0]["pitch_type"] == "Four-seam"
+    assert facts["starters"][1]["status"] == "probable starter not announced"
+
+    park_no_bearing = park.copy()
+    park_no_bearing["cf_bearing_deg"] = np.nan
+    wind = pregame.build_wind(park_no_bearing, live)
+    assert not wind["field_relative_available"]
+    assert "cf_bearing_deg" in wind["note"]
+
+    park_no_elevation = park.copy()
+    park_no_elevation["elevation_ft"] = np.nan
+    live_station = {**live, "elevation_source": "station"}
+    facts_station = pregame.build_report_facts(
+        game, live_station, park_no_elevation, 1.20, 4, True, pd.DataFrame(), 1.0
+    )
+    assert "mlb_context" not in facts_station
+    assert facts_station["thin_norm"]
+
+
+def test_pregame_public_logs_no_report_text(monkeypatch, capsys):
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.delenv("ALERT_WEBHOOK_URL", raising=False)
+    schedule = pd.DataFrame([{
+        "game_pk": 123,
+        "start_utc": pd.Timestamp("2026-12-27T21:00:00Z"),
+        "venue_id": 3049,
+        "status": "Scheduled",
+        "home_probable_pitcher": "Confidential Pitcher Name",
+    }])
+    monkeypatch.setattr(pregame.statsapi, "schedule", lambda day: schedule)
+    monkeypatch.setattr(pregame, "games_in_slot", lambda schedule, now: schedule.iloc[0:0])
+    assert pregame.main(["--date", "2026-12-27", "--data", "/tmp"]) == 0
+    output = capsys.readouterr().out
+    assert "games in slot: 0" in output
+    assert "Confidential Pitcher Name" not in output
+    assert "EN:" not in output
+
+
+def test_backfill_workflow_uses_one_commit_orphan_snapshot():
+    workflow = (
+        Path(__file__).resolve().parents[1]
+        / ".github" / "workflows" / "lidom_backfill.yml"
+    ).read_text(encoding="utf-8")
+    assert "git checkout --orphan lidom-data-snapshot" in workflow
+    assert "git rm -rf ." in workflow
+    assert "git push --force origin" in workflow
