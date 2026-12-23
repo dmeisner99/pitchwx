@@ -1,6 +1,6 @@
 venue_id,park,city,teams,station,backup_station,elevation_ft,home_lat,home_lon,cf_bearing_deg,roof,notes
-3049,Estadio Quisqueya Juan Marichal,Santo Domingo,Tigres del Licey; Leones del Escogido,MDJB,MDSD,,,,,open,station distance approximate; fill elevation coordinates and bearing
-3051,Estadio Cibao,Santiago,Águilas Cibaeñas,MDST,,,,,,open,station distance approximate; fill elevation coordinates and bearing
-3054,Estadio Tetelo Vargas,San Pedro de Macorís,Estrellas Orientales,MDSD,MDLR,,,,,open,station about 40 km away; fill elevation coordinates and bearing
-3055,Estadio Francisco Micheli,La Romana,Toros del Este,MDLR,MDSD,,,,,open,station distance approximate; fill elevation coordinates and bearing
-3057,Estadio Julián Javier,San Francisco de Macorís,Gigantes del Cibao,MDST,MDCY,,,,,open,station about 40 km away; fill elevation coordinates and bearing
+3049,Estadio Quisqueya Juan Marichal,Santo Domingo,Tigres del Licey; Leones del Escogido,MDJB,MDSD,167,18.488053,-69.926558,40,open,station distance approximate; home plate and bearing measured on Esri World Imagery 2026-12-23; elevation Copernicus DEM GLO-90 via Open-Meteo
+3051,Estadio Cibao,Santiago,Águilas Cibaeñas,MDST,,505,19.466907,-70.709159,44,open,station distance approximate; home plate and bearing measured on Esri World Imagery 2026-12-23; elevation Copernicus DEM GLO-90 via Open-Meteo
+3054,Estadio Tetelo Vargas,San Pedro de Macorís,Estrellas Orientales,MDSD,MDLR,26,18.464205,-69.303643,43,open,station about 40 km away; home plate and bearing measured on Esri World Imagery 2026-12-23; elevation Copernicus DEM GLO-90 via Open-Meteo
+3055,Estadio Francisco Micheli,La Romana,Toros del Este,MDLR,MDSD,151,18.434181,-68.988836,1,open,station distance approximate; home plate and bearing measured on Esri World Imagery 2026-12-23; elevation Copernicus DEM GLO-90 via Open-Meteo
+3057,Estadio Julián Javier,San Francisco de Macorís,Gigantes del Cibao,MDST,MDCY,331,19.282371,-70.244542,23,open,station about 40 km away; home plate and bearing measured on Esri World Imagery 2026-12-23; elevation Copernicus DEM GLO-90 via Open-Meteo

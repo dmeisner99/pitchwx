@@ -323,8 +323,9 @@ def test_backfill_run_writes_parquet_outputs(tmp_path, monkeypatch):
     row = game_air_df.iloc[0]
     assert row["air_source"] == "primary"
     assert row["station"] == "MDJB"
-    assert row["elevation_source"] == "station"
-    assert row["elevation_ft"] == pytest.approx(100.0)
+    # The real park table now has elevations; the station fallback is tested above.
+    assert row["elevation_source"] == "park"
+    assert row["elevation_ft"] == pytest.approx(167.0)
     assert "dair_pct" in game_air_df.columns
     assert bool(row["thin_norm"])
     assert (tmp_path / "raw" / "999001.json.gz").exists()

@@ -303,8 +303,15 @@ def test_lidom_parks_csv_and_missing_elevation_error():
     parks = config.load_lidom_parks()
     assert len(parks) == 5
     assert set(parks["venue_id"]) == {3049, 3051, 3054, 3055, 3057}
-    assert parks["elevation_ft"].isna().all()
-    park = config.park_by_venue(3049)
+    # Filled from imagery and a terrain model (see the notes column).
+    assert parks["elevation_ft"].between(0, 1000).all()
+    assert parks["cf_bearing_deg"].between(0, 360).all()
+    assert parks["home_lat"].between(17.5, 20.0).all()
+    assert parks["home_lon"].between(-72.0, -68.0).all()
+    # A park with blank fields still fails loudly.
+    park = config.park_by_venue(3049).copy()
+    park["elevation_ft"] = float("nan")
+    park["cf_bearing_deg"] = float("nan")
     with pytest.raises(ValueError, match="elevation_ft"):
         weather.park_air_density(park, 24.0, 20.0, 1013.0)
     with pytest.raises(ValueError, match="cf_bearing_deg"):
