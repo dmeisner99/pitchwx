@@ -112,6 +112,48 @@ and airport METARs:
 A JSON-formatted narration is written from already-computed numbers only; a grounding
 check rejects any output number not present in the input, falling back to a template.
 
+### Season backfill and movement test
+
+Build the private 2026-27 dataset (raw feeds are cached gzipped for resumability; METARs
+come from the IEM archive and are cached per station; feeds and data stay under
+`PITCHWX_DATA_DIR` and are never committed):
+
+```bash
+export PITCHWX_DATA_DIR=~/pitchwx_data_private
+pip install -e ".[live]"
+python scripts/lidom_backfill.py --season 2026
+python scripts/lidom_movement.py --season 2026
+```
+
+`lidom_backfill.py` accepts `--start`, `--end`, `--out`, `--refresh-weather` and
+`--refetch`. It writes `lidom_pitches_<season>.parquet` (with `air_segment`),
+`lidom_games_<season>.parquet` (game metadata and first pitch), and
+`lidom_game_air_<season>.parquet` (one row per game x air segment, with matched METAR
+air density and `dair_pct` per park), plus the raw feeds under `raw/` and METAR caches
+under `metars/`. Suspended games are split into air segments at any gap over three
+hours so each segment gets its own weather. `lidom_movement.py` runs the same within
+pitcher x pitch-type fixed-effects regression as `movement_channel.py`, joins pitches
+to game air on `game_pk` and `air_segment`, and prints the LIDOM movement coefficient
+next to MLB's +1.00 +/- 0.02, writing `lidom_movement_<season>.txt`.
+
+The `.github/workflows/lidom_backfill.yml` workflow runs nightly during the season
+(10:17 UTC, October–February) and on demand (season and end date only). Storage
+options:
+
+- **Private data repository (required for scheduled runs):** set repository variable
+  `PITCHWX_DATA_REPO` and secret `PITCHWX_DATA_TOKEN`. The workflow restores `<out>`
+  (including `raw/`, so existing games are never refetched) before the backfill and
+  pushes `<out>` back afterwards. If either is missing, the scheduled run prints a
+  warning and stops before fetching anything.
+- **Private repository artifact:** a private repository also uploads `<out>` excluding
+  `raw/` as a 30-day Actions artifact. Public repositories never upload an artifact.
+- Configure repository secrets `DEEPSEEK_API_KEY` and `ALERT_WEBHOOK_URL` (and optional
+  variable `DEEPSEEK_MODEL`) for later phases; the backfill itself needs no secrets.
+
+The backfill uses airport station elevation as a provisional fallback when
+`lidom_parks.csv` has no `elevation_ft` (warning once per park); fill in the park values
+before treating absolute air density as final.
+
 ## Data sources and terms
 
 This repository contains **code only**. Do not commit downloaded game data or secrets.
@@ -142,11 +184,13 @@ src/pitchwx/
               alerts.py, narrate.py, notify.py
   data/       parks.csv, dev_parks.csv, lidom_parks.csv
   analysis.py   movement-vs-density statistics (baselines, clustered OLS, pooling)
+  fixed_effects.py   within-FE OLS with game-clustered standard errors
   parks.py
 scripts/      three_park_analysis.py, coors_check.py, reliever_sensitivity.py,
               reliever_sensitivity_home.py, two_park_analysis.py, fa_2026_analysis.py,
               fa_2026_figures.py, wxoba.py, movement_channel.py,
-              german_case_study.py, park_case_study.py, fetch_game_details.py
+              german_case_study.py, park_case_study.py, fetch_game_details.py,
+              lidom_backfill.py, lidom_movement.py
 tests/
 ```
 

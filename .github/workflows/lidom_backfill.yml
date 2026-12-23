@@ -1,0 +1,147 @@
+name: LIDOM backfill
+
+on:
+  workflow_dispatch:
+    inputs:
+      season:
+        description: "Season label (default inferred from yesterday, e.g. 2026 for 2026-27)"
+        required: false
+        default: ""
+      end:
+        description: "Last local official date YYYY-MM-DD (optional; default yesterday UTC)"
+        required: false
+        default: ""
+  schedule:
+    - cron: "17 10 * 10-12,1-2 *"
+
+permissions:
+  contents: read
+
+jobs:
+  backfill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    concurrency:
+      group: lidom-backfill
+      cancel-in-progress: false
+    env:
+      PITCHWX_DATA_DIR: ${{ github.workspace }}/data_private
+      SEASON_INPUT: ${{ inputs.season }}
+      END_INPUT: ${{ inputs.end }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check private storage configuration
+        id: storage
+        env:
+          DATA_REPO: ${{ vars.PITCHWX_DATA_REPO }}
+          DATA_TOKEN: ${{ secrets.PITCHWX_DATA_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          if [ -n "${DATA_REPO}" ] && [ -n "${DATA_TOKEN}" ]; then
+            echo "push=true" >> "${GITHUB_OUTPUT}"
+            echo "skip=false" >> "${GITHUB_OUTPUT}"
+          else
+            echo "push=false" >> "${GITHUB_OUTPUT}"
+            if [ "${EVENT_NAME}" = "schedule" ]; then
+              echo "skip=true" >> "${GITHUB_OUTPUT}"
+              echo "::warning::Scheduled run stopped before fetching: PITCHWX_DATA_REPO and PITCHWX_DATA_TOKEN are not both set, so raw feeds could not be restored and every game would be refetched."
+            else
+              echo "skip=false" >> "${GITHUB_OUTPUT}"
+            fi
+          fi
+      - name: Restore private data from private repository
+        if: ${{ steps.storage.outputs.push == 'true' }}
+        env:
+          DATA_REPO: ${{ vars.PITCHWX_DATA_REPO }}
+          DATA_TOKEN: ${{ secrets.PITCHWX_DATA_TOKEN }}
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          git clone --depth 1 "https://x-access-token:${DATA_TOKEN}@github.com/${DATA_REPO}.git" "${work}"
+          mkdir -p "${PITCHWX_DATA_DIR}"
+          if [ -d "${work}/data_private" ]; then
+            cp -R "${work}/data_private/." "${PITCHWX_DATA_DIR}/"
+            echo "Restored private data (including raw feeds) from ${DATA_REPO}"
+          else
+            echo "Private data repository has no data_private directory yet"
+          fi
+      - uses: actions/setup-python@v5
+        if: ${{ steps.storage.outputs.skip != 'true' }}
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        if: ${{ steps.storage.outputs.skip != 'true' }}
+        run: pip install -e ".[live]"
+      - name: Resolve dates
+        id: dates
+        if: ${{ steps.storage.outputs.skip != 'true' }}
+        run: |
+          set -euo pipefail
+          END="${END_INPUT}"
+          if [ -z "${END}" ]; then
+            END=$(date -u -d 'yesterday' +%F)
+          fi
+          SEASON="${SEASON_INPUT}"
+          if [ -z "${SEASON}" ]; then
+            YEAR="${END%%-*}"
+            MONTH="${END#*-}"
+            MONTH="${MONTH%%-*}"
+            if [ "${MONTH}" -ge 10 ]; then
+              SEASON="${YEAR}"
+            else
+              SEASON=$((YEAR - 1))
+            fi
+          fi
+          echo "season=${SEASON}" >> "${GITHUB_OUTPUT}"
+          echo "end=${END}" >> "${GITHUB_OUTPUT}"
+      - name: Run backfill and movement test
+        if: ${{ steps.storage.outputs.skip != 'true' }}
+        env:
+          SEASON: ${{ steps.dates.outputs.season }}
+          END: ${{ steps.dates.outputs.end }}
+        run: |
+          set -euo pipefail
+          python scripts/lidom_backfill.py --season "${SEASON}" --end "${END}" --out "${PITCHWX_DATA_DIR}"
+          python scripts/lidom_movement.py --season "${SEASON}" --data "${PITCHWX_DATA_DIR}"
+      - name: Upload private artifact (private repositories only)
+        if: ${{ github.event.repository.private == true && steps.storage.outputs.skip != 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: lidom-data-${{ steps.dates.outputs.season }}-${{ github.run_id }}
+          path: |
+            data_private/**
+            !data_private/raw/**
+          retention-days: 30
+          if-no-files-found: error
+      - name: Push private data to private repository
+        if: ${{ steps.storage.outputs.push == 'true' && steps.storage.outputs.skip != 'true' }}
+        env:
+          DATA_REPO: ${{ vars.PITCHWX_DATA_REPO }}
+          DATA_TOKEN: ${{ secrets.PITCHWX_DATA_TOKEN }}
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          git clone --depth 1 "https://x-access-token:${DATA_TOKEN}@github.com/${DATA_REPO}.git" "${work}"
+          rm -rf "${work}/data_private"
+          cp -R "${PITCHWX_DATA_DIR}" "${work}/data_private"
+          cd "${work}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No private data changes to push"
+          else
+            git commit -m "LIDOM backfill data $(date -u +%FT%TZ)"
+            git push
+          fi
+      - name: Warn when private storage is not configured
+        if: ${{ steps.storage.outputs.push != 'true' && steps.storage.outputs.skip != 'true' }}
+        env:
+          REPO_PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          if [ "${REPO_PRIVATE}" = "true" ]; then
+            echo "::warning::PITCHWX_DATA_REPO and PITCHWX_DATA_TOKEN are not both set; data is stored only as a 30-day private artifact (raw feeds are not stored)."
+          else
+            echo "::warning::Public repository: no artifact is uploaded, and PITCHWX_DATA_REPO / PITCHWX_DATA_TOKEN are not both set; data was not stored."
+          fi
