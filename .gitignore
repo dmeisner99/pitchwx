@@ -1,6 +1,7 @@
 # MLB data may be stored for personal, non-commercial use only and must not be
 # redistributed. Everything pulled from Statcast/Baseball Savant stays local.
 /data/
+/data_private/
 *.parquet
 outputs/*.csv
 

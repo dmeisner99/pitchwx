@@ -18,8 +18,14 @@ FEED_URL = "https://statsapi.mlb.com/api/v1.1/game/{pk}/feed/live"
 CLOSED_CONDITIONS = {"roof closed", "dome"}
 
 
-def fetch_feed(game_pk: int, timeout: int = 60) -> dict:
-    resp = requests.get(FEED_URL.format(pk=game_pk), timeout=timeout)
+def fetch_feed(game_pk: int, timeout: int = 60, fields: str | None = None) -> dict:
+    """Fetch a game's live feed.
+
+    `fields` is an optional comma-separated list of feed fields. The full feed
+    is about 35x larger than a trimmed one for the same values.
+    """
+    params = {"fields": fields} if fields else None
+    resp = requests.get(FEED_URL.format(pk=game_pk), params=params, timeout=timeout)
     resp.raise_for_status()
     return resp.json()
 

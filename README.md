@@ -85,9 +85,52 @@ python scripts/park_case_study.py --team SEA --seasons 2023 2024 2025
 
 [`notebooks/fetch_game_details_colab.ipynb`](notebooks/fetch_game_details_colab.ipynb) fetches first-pitch times, field orientation and roof state for the games in your pitch CSVs. Open it in Colab from GitHub (File > Open notebook > GitHub, then search `dmeisner99/pitchwx`). [`notebooks/colab_fa_2026_pull.py`](notebooks/colab_fa_2026_pull.py) pulls every 2026 regular-season pitch and game detail for the free-agent analysis. [`notebooks/colab_hit_locations_2026.py`](notebooks/colab_hit_locations_2026.py) pulls hit coordinates and player names for wxOBA, and [`notebooks/colab_wxoba_seasons_pull.py`](notebooks/colab_wxoba_seasons_pull.py) pulls everything wxOBA needs for 2022-2025, and [`notebooks/colab_pitches_pull.py`](notebooks/colab_pitches_pull.py) pulls every pitch for the movement-channel test.
 
-## Data policy
+## LIDOM (Dominican Winter League)
 
-This repository contains **code only**. MLB's terms of use allow Statcast and other MLB site content to be stored for personal, non-commercial use and prohibit redistribution. pitchwx downloads that data to your machine with [pybaseball](https://github.com/jldbc/pybaseball), and `/data/` is git-ignored. Weather observations come from the U.S. National Weather Service via the [Iowa Environmental Mesonet](https://mesonet.agron.iastate.edu/request/download.phtml).
+pitchwx supports LIDOM games through the MLB Stats API (`sportId=17`, `leagueId=131`)
+and airport METARs:
+
+- **Foundations (`src/pitchwx/lidom/`).** LIDOM park config (`config.py`), Stats API
+  schedule/feed/trimmed feed/incremental diff helpers (`statsapi.py`), live feed to
+  tidy pitch table with movement and ABS reviews (`pitches.py`), live METARs and park
+  air density (`weather.py`), air-adjusted pitch expectations (`expectation.py`), and
+  grounded bilingual narration with a template fallback (`narrate.py`).
+- **Park setup.** Fill in `elevation_ft`, `home_lat`, `home_lon` and `cf_bearing_deg` in
+  [`src/pitchwx/data/lidom_parks.csv`](src/pitchwx/data/lidom_parks.csv). Those fields
+  ship blank on purpose; code that needs one stops with an error naming the missing
+  field. All five parks are open-air. Primary and backup airport METAR stations are
+  listed per park (some are about 40 km from the nearest airport).
+- **Environment variables.** `PITCHWX_DATA_DIR` (default `./data_private/`, git-ignored)
+  is the only place Stats API data is written. `DEEPSEEK_API_KEY` and
+  `ALERT_WEBHOOK_URL` come from the environment; optional `DEEPSEEK_MODEL` (default
+  `deepseek-flash`) and `PITCHWX_MOVEMENT_COEF` (default `1.00`, movement percent per
+  1% denser air). Never commit data, `.env`, or secrets.
+- **Optional live extra.** Install `pip install -e ".[live]"` to add the OpenAI client
+  used by DeepSeek narration. The deterministic template works without it, and no key
+  or data is needed for offline tests.
+
+A JSON-formatted narration is written from already-computed numbers only; a grounding
+check rejects any output number not present in the input, falling back to a template.
+
+## Data sources and terms
+
+This repository contains **code only**. Do not commit downloaded game data or secrets.
+
+- **MLB Stats API** (`https://statsapi.mlb.com`) — schedules, live game feeds, pitch
+  tracking and ABS review details. Responses state: *"Use of any content on this page
+  acknowledges agreement to the terms posted here
+  http://gdx.mlb.com/components/copyright.txt"*. Those terms allow only individual,
+  non-commercial, non-bulk use and prohibit redistribution. Never commit Stats API data
+  to the repo, GitHub Pages, releases, or public Actions artifacts; store it under
+  `PITCHWX_DATA_DIR` (default `./data_private/`, git-ignored).
+- **Statcast / Baseball Savant** via [pybaseball](https://github.com/jldbc/pybaseball) —
+  same personal, non-commercial restriction; `/data/` is git-ignored.
+- **Aviation Weather Center** (`https://aviationweather.gov/api/data/metar`) and the
+  **Iowa Environmental Mesonet** (`https://mesonet.agron.iastate.edu/request/download.phtml`)
+  — public U.S. National Weather Service / NOAA METAR observations. Live
+  aviationweather.gov requests have no CORS headers, so fetch METARs server-side.
+- **DeepSeek API** (`https://api.deepseek.com`) — optional plain-language narration of
+  numbers pitchwx computed; the API key stays server-side in `DEEPSEEK_API_KEY`.
 
 ## Layout
 
@@ -95,7 +138,9 @@ This repository contains **code only**. MLB's terms of use allow Statcast and ot
 src/pitchwx/
   ingest/     statcast.py, schedule.py and gamefeed.py (MLB Stats API), metar.py (IEM)
   weather/    density.py, wind.py, observations.py, join.py
-  data/       parks.csv, dev_parks.csv
+  lidom/      config.py, statsapi.py, pitches.py, weather.py, expectation.py,
+              alerts.py, narrate.py, notify.py
+  data/       parks.csv, dev_parks.csv, lidom_parks.csv
   analysis.py   movement-vs-density statistics (baselines, clustered OLS, pooling)
   parks.py
 scripts/      three_park_analysis.py, coors_check.py, reliever_sensitivity.py,

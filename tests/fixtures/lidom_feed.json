@@ -1,0 +1,163 @@
+{
+  "metaData": {"wait": 10, "timeStamp": "20261220_231500"},
+  "gameData": {
+    "game": {
+      "pk": 999001,
+      "type": "R"
+    },
+    "datetime": {
+      "dateTime": "2026-12-20T23:15:00.000Z",
+      "originalDate": "2026-12-20",
+      "dayNight": "night",
+      "time": "7:15"
+    },
+    "venue": {
+      "id": 3049,
+      "name": "Estadio Quisqueya Juan Marichal"
+    },
+    "teams": {
+      "home": {"id": 500, "name": "Tigres del Licey"},
+      "away": {"id": 600, "name": "Leones del Escogido"}
+    },
+    "weather": {"condition": "Clear", "temp": "82", "wind": "7 mph, Out To LF"}
+  },
+  "liveData": {
+    "plays": {
+      "allPlays": [
+        {
+          "about": {"atBatIndex": 0, "inning": 1, "halfInning": "top"},
+          "matchup": {
+            "batter": {"id": 101, "fullName": "Batter One", "batSide": {"code": "R"}},
+            "pitcher": {"id": 201, "fullName": "Pitcher One", "pitchHand": {"code": "R"}}
+          },
+          "count": {"balls": 1, "strikes": 1},
+          "reviewDetails": {
+            "reviewType": "MJ",
+            "isOverturned": true,
+            "challengeTeamId": 500
+          },
+          "playEvents": [
+            {
+              "isPitch": true,
+              "pitchNumber": 1,
+              "count": {"balls": 1, "strikes": 0},
+              "startTime": "2026-12-20T23:16:00Z",
+              "details": {"code": "ball", "type": {"code": "FF"}},
+              "pitchData": {
+                "startSpeed": 94.2,
+                "extension": 6.5,
+                "strikeZoneTop": 3.4,
+                "strikeZoneBottom": 1.6,
+                "breaks": {
+                  "spinRate": 2300,
+                  "spinDirection": 180,
+                  "breakHorizontal": 12.0,
+                  "breakVerticalInduced": 5.0
+                },
+                "coordinates": {
+                  "x0": -1.2, "y0": 50.0, "z0": 5.8,
+                  "vX0": 1.0, "vY0": -135.0, "vZ0": -4.0,
+                  "aX": 2.0, "aY": 24.0, "aZ": -28.0,
+                  "pX": -0.8, "pZ": 2.1
+                }
+              }
+            },
+            {
+              "isPitch": false,
+              "count": {"balls": 1, "strikes": 0},
+              "startTime": "2026-12-20T23:16:05Z"
+            },
+            {
+              "isPitch": true,
+              "pitchNumber": 2,
+              "count": {"balls": 1, "strikes": 1},
+              "startTime": "2026-12-20T23:16:20Z",
+              "details": {"code": "called_strike", "type": {"code": "SL"}},
+              "pitchData": {
+                "startSpeed": 85.0,
+                "extension": 6.4,
+                "strikeZoneTop": 3.4,
+                "strikeZoneBottom": 1.6,
+                "breaks": {
+                  "spinRate": 2600,
+                  "spinDirection": 210,
+                  "breakHorizontal": -4.0,
+                  "breakVerticalInduced": -2.0
+                },
+                "coordinates": {
+                  "x0": -1.1, "y0": 50.0, "z0": 5.9,
+                  "vX0": -2.0, "vY0": -120.0, "vZ0": -3.0,
+                  "aX": -4.0, "aY": 22.0, "aZ": -30.0,
+                  "pX": 0.4, "pZ": 1.9
+                }
+              }
+            }
+          ]
+        },
+        {
+          "about": {"atBatIndex": 1, "inning": 1, "halfInning": "bottom"},
+          "matchup": {
+            "batter": {"id": 102, "fullName": "Batter Two", "batSide": {"code": "L"}},
+            "pitcher": {"id": 202, "fullName": "Pitcher Two", "pitchHand": {"code": "L"}}
+          },
+          "count": {"balls": 2, "strikes": 1},
+          "reviewDetails": {"reviewType": "MA", "isOverturned": true, "challengeTeamId": 600},
+          "playEvents": [
+            {
+              "isPitch": true,
+              "pitchNumber": 1,
+              "count": {"balls": 1, "strikes": 0},
+              "startTime": "2026-12-20T23:20:00Z",
+              "details": {"code": "ball", "type": {"code": "CH"}},
+              "pitchData": {
+                "startSpeed": 86.1,
+                "extension": 6.8,
+                "strikeZoneTop": 3.2,
+                "strikeZoneBottom": 1.5,
+                "breaks": {
+                  "spinRate": 1700,
+                  "spinDirection": 120,
+                  "breakHorizontal": 2.0,
+                  "breakVerticalInduced": 8.0
+                },
+                "coordinates": {"pX": 0.9, "pZ": 1.2}
+              }
+            },
+            {
+              "isPitch": false,
+              "count": {"balls": 2, "strikes": 0},
+              "startTime": "2026-12-20T23:20:10Z",
+              "details": {"code": "VB", "description": "Automatic Ball"}
+            },
+            {
+              "isPitch": true,
+              "pitchNumber": 2,
+              "count": {"balls": 2, "strikes": 1},
+              "startTime": "2026-12-20T23:20:25Z",
+              "details": {"code": "swinging_strike", "type": {"code": "CH"}},
+              "reviewDetails": {
+                "reviewType": "MJ",
+                "isOverturned": false,
+                "challengeTeamId": 500
+              },
+              "pitchData": {
+                "startSpeed": 86.5,
+                "extension": 6.7,
+                "strikeZoneTop": 3.2,
+                "strikeZoneBottom": 1.5,
+                "breaks": {
+                  "spinRate": 1720,
+                  "spinDirection": 118,
+                  "breakHorizontal": 0.0,
+                  "breakVerticalInduced": 6.0
+                },
+                "coordinates": {"pX": 0.2, "pZ": 1.7}
+              },
+              "hitData": {"launchSpeed": 88.5, "launchAngle": 12.0, "totalDistance": 250.0}
+            }
+          ]
+        }
+      ]
+    }
+  }
+}
