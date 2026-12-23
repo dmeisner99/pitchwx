@@ -81,6 +81,7 @@ def parse_schedule(payload: dict) -> pd.DataFrame:
             weather = game.get("weather", {}) or {}
             rows.append({
                 "game_pk": game.get("gamePk"),
+                "official_date": game.get("officialDate") or day.get("date"),
                 "start_utc": pd.Timestamp(game["gameDate"]) if game.get("gameDate") else pd.NaT,
                 "venue_id": venue.get("id"),
                 "venue_name": venue.get("name"),
@@ -113,6 +114,22 @@ def schedule(day: date) -> pd.DataFrame:
             "sportId": LIDOM_SPORT_ID,
             "leagueId": LIDOM_LEAGUE_ID,
             "date": day.isoformat(),
+            "gameType": LIDOM_GAME_TYPES,
+            "hydrate": "venue,weather,probablePitcher",
+        },
+    )
+    return parse_schedule(payload)
+
+
+def schedule_range(start: date, end: date) -> pd.DataFrame:
+    """LIDOM schedule between two local official dates, inclusive."""
+    payload = _get_json(
+        SCHEDULE_URL,
+        {
+            "sportId": LIDOM_SPORT_ID,
+            "leagueId": LIDOM_LEAGUE_ID,
+            "startDate": start.isoformat(),
+            "endDate": end.isoformat(),
             "gameType": LIDOM_GAME_TYPES,
             "hydrate": "venue,weather,probablePitcher",
         },

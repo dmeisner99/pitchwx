@@ -40,6 +40,7 @@ import pyarrow.parquet as pq
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fa_2026_analysis import game_air, load_metars  # noqa: E402
 
+from pitchwx.fixed_effects import fit, within  # noqa: E402,F401
 from pitchwx.weather.density import density_from_metar  # noqa: E402
 
 SWINGS = {"swinging_strike", "swinging_strike_blocked", "foul", "foul_tip", "hit_into_play",
@@ -121,28 +122,6 @@ def load(years: list[int], folders: list[Path], metar_dir: Path | None) -> pd.Da
     p["same_side"] = p.stand.eq(p.p_throws).astype(float)
     p["fe"] = p.groupby(["pitcher", "pitch_type", "season"], sort=False).ngroup()
     return p
-
-
-def within(df: pd.DataFrame, cols: list[str], fe: str) -> pd.DataFrame:
-    return df[cols] - df.groupby(fe)[cols].transform("mean")
-
-
-def fit(df: pd.DataFrame, y: str, xs: list[str], controls: list[str], fe: str = "fe"
-        ) -> pd.DataFrame:
-    """Within-FE OLS of y on xs + controls; game-clustered SEs for xs."""
-    cols = [y] + xs + controls
-    d = df[cols + [fe, "game_pk"]].dropna(subset=cols)  # copy only what the fit uses
-    w = within(d, cols, fe)
-    X = w[xs + controls].to_numpy(float)
-    Y = w[y].to_numpy(float)
-    xtx_inv = np.linalg.pinv(X.T @ X)
-    beta = xtx_inv @ X.T @ Y
-    e = Y - X @ beta
-    s = pd.DataFrame(X * e[:, None]).groupby(d.game_pk.to_numpy()).sum().to_numpy()
-    V = xtx_inv @ (s.T @ s) @ xtx_inv
-    se = np.sqrt(np.diag(V))
-    return pd.DataFrame({"term": xs, "coef": beta[:len(xs)], "se": se[:len(xs)],
-                         "n": len(d), "mean_y": d[y].mean()})
 
 
 def main() -> None:
