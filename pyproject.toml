@@ -22,6 +22,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.5"]
+live = ["openai>=1.40"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/pitchwx"]
