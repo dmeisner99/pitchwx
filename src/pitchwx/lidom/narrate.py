@@ -28,13 +28,14 @@ from .config import data_dir
 
 logger = logging.getLogger(__name__)
 
-SYSTEM_PROMPT_VERSION = "lidom-narrate-v1"
+SYSTEM_PROMPT_VERSION = "lidom-narrate-v2"
 SYSTEM_PROMPT = (
     "You write short plain-language baseball weather notes from a JSON object of "
     "already-computed facts. Write 2 to 5 short sentences in English and the same "
     "in Spanish. Use only the facts given. Never add numbers, names or causes that "
-    "are not in the input. Say 'about' for rounded numbers. Do not mention betting "
-    "odds, injuries or medical claims. Use plain baseball language. "
+    "are not in the input. Say 'about' for rounded numbers. Write numbers with a "
+    "decimal point and no thousands separators in both languages. Do not mention "
+    "betting odds, injuries or medical claims. Use plain baseball language. "
     'Return only JSON: {"en": "...", "es": "..."}'
 )
 
@@ -48,6 +49,7 @@ MAX_RETRIES = 2
 RETRY_DELAY_S = 1.0
 
 _NUMBER_RE = re.compile(r"-?\d+(?:\.\d+)?")
+_COMMA_DECIMAL_RE = re.compile(r"(?<=\d),(?=\d)")
 
 
 @dataclass(frozen=True)
@@ -83,7 +85,8 @@ def collect_input_numbers(facts: Any) -> list[tuple[float, int]]:
                 found.append((number, _decimals(token)))
             return
         if isinstance(value, str):
-            for match in _NUMBER_RE.finditer(value):
+            normalized = _COMMA_DECIMAL_RE.sub(".", value)
+            for match in _NUMBER_RE.finditer(normalized):
                 found.append((float(match.group()), _decimals(match.group())))
             return
         if isinstance(value, dict):
@@ -103,12 +106,13 @@ def collect_input_numbers(facts: Any) -> list[tuple[float, int]]:
 
 
 def _matches_input(token: str, input_numbers: list[tuple[float, int]]) -> bool:
-    out_value = float(token)
+    out_value = abs(float(token))
     out_decimals = _decimals(token)
     for value, in_decimals in input_numbers:
-        if abs(round(value, in_decimals) - round(out_value, in_decimals)) < 1e-9:
+        abs_value = abs(value)
+        if abs(round(abs_value, in_decimals) - round(out_value, in_decimals)) < 1e-9:
             return True
-        if out_decimals < in_decimals and abs(value - out_value) <= (
+        if out_decimals < in_decimals and abs(abs_value - out_value) <= (
             0.5 * 10 ** (-out_decimals) + 1e-9
         ):
             return True
@@ -116,11 +120,16 @@ def _matches_input(token: str, input_numbers: list[tuple[float, int]]) -> bool:
 
 
 def ungrounded_numbers(text: str, facts: Any) -> list[str]:
-    """Numbers in `text` that do not match a number in `facts`."""
+    """Numbers in `text` that do not match a number in `facts`.
+
+    Signs are ignored (a -1.5% density change may be written "1.5% thinner"),
+    and a comma between digits is treated as a decimal point ("1,5%").
+    """
     input_numbers = collect_input_numbers(facts)
+    normalized = _COMMA_DECIMAL_RE.sub(".", text or "")
     return [
         match.group()
-        for match in _NUMBER_RE.finditer(text or "")
+        for match in _NUMBER_RE.finditer(normalized)
         if not _matches_input(match.group(), input_numbers)
     ]
 

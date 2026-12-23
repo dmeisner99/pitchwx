@@ -3,8 +3,13 @@
   "gameData": {
     "game": {
       "pk": 999001,
-      "type": "R",
-      "gameDate": "2026-12-20T23:15:00.000Z"
+      "type": "R"
+    },
+    "datetime": {
+      "dateTime": "2026-12-20T23:15:00.000Z",
+      "originalDate": "2026-12-20",
+      "dayNight": "night",
+      "time": "7:15"
     },
     "venue": {
       "id": 3049,
@@ -25,7 +30,7 @@
             "batter": {"id": 101, "fullName": "Batter One", "batSide": {"code": "R"}},
             "pitcher": {"id": 201, "fullName": "Pitcher One", "pitchHand": {"code": "R"}}
           },
-          "count": {"balls": 0, "strikes": 1},
+          "count": {"balls": 1, "strikes": 1},
           "reviewDetails": {
             "reviewType": "MJ",
             "isOverturned": true,
@@ -35,6 +40,7 @@
             {
               "isPitch": true,
               "pitchNumber": 1,
+              "count": {"balls": 1, "strikes": 0},
               "startTime": "2026-12-20T23:16:00Z",
               "details": {"code": "ball", "type": {"code": "FF"}},
               "pitchData": {
@@ -58,11 +64,13 @@
             },
             {
               "isPitch": false,
+              "count": {"balls": 1, "strikes": 0},
               "startTime": "2026-12-20T23:16:05Z"
             },
             {
               "isPitch": true,
               "pitchNumber": 2,
+              "count": {"balls": 1, "strikes": 1},
               "startTime": "2026-12-20T23:16:20Z",
               "details": {"code": "called_strike", "type": {"code": "SL"}},
               "pitchData": {
@@ -92,12 +100,13 @@
             "batter": {"id": 102, "fullName": "Batter Two", "batSide": {"code": "L"}},
             "pitcher": {"id": 202, "fullName": "Pitcher Two", "pitchHand": {"code": "L"}}
           },
-          "count": {"balls": 1, "strikes": 2},
+          "count": {"balls": 2, "strikes": 1},
           "reviewDetails": {"reviewType": "MA", "isOverturned": true, "challengeTeamId": 600},
           "playEvents": [
             {
               "isPitch": true,
               "pitchNumber": 1,
+              "count": {"balls": 1, "strikes": 0},
               "startTime": "2026-12-20T23:20:00Z",
               "details": {"code": "ball", "type": {"code": "CH"}},
               "pitchData": {
@@ -115,8 +124,15 @@
               }
             },
             {
+              "isPitch": false,
+              "count": {"balls": 2, "strikes": 0},
+              "startTime": "2026-12-20T23:20:10Z",
+              "details": {"code": "VB", "description": "Automatic Ball"}
+            },
+            {
               "isPitch": true,
               "pitchNumber": 2,
+              "count": {"balls": 2, "strikes": 1},
               "startTime": "2026-12-20T23:20:25Z",
               "details": {"code": "swinging_strike", "type": {"code": "CH"}},
               "reviewDetails": {

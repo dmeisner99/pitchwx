@@ -11,6 +11,7 @@ and identify pitchwx with a descriptive User-Agent.
 from __future__ import annotations
 
 import copy
+import logging
 import time
 from datetime import date
 from typing import Any
@@ -19,6 +20,8 @@ import pandas as pd
 import requests
 
 from .config import LIDOM_GAME_TYPES, LIDOM_LEAGUE_ID, LIDOM_SPORT_ID
+
+logger = logging.getLogger(__name__)
 
 BASE_URL = "https://statsapi.mlb.com"
 SCHEDULE_URL = f"{BASE_URL}/api/v1/schedule"
@@ -33,6 +36,7 @@ BACKOFF_S = 2.0
 DEFAULT_POLL_WAIT_S = 10.0
 
 _LAST_REQUEST_AT = 0.0
+_DIFF_SHAPES_LOGGED: set[int] = set()
 
 
 def _throttle() -> None:
@@ -98,7 +102,11 @@ def parse_schedule(payload: dict) -> pd.DataFrame:
 
 
 def schedule(day: date) -> pd.DataFrame:
-    """LIDOM schedule for one UTC date (regular season and round robin)."""
+    """LIDOM schedule for one local official date (regular season and round robin).
+
+    The Stats API `date` filter is the game's local (Dominican) official date,
+    not a UTC date.
+    """
     payload = _get_json(
         SCHEDULE_URL,
         {
@@ -222,19 +230,52 @@ def poll_wait_seconds(game_feed: dict, default: float = DEFAULT_POLL_WAIT_S) -> 
     return max(DEFAULT_POLL_WAIT_S, wait)
 
 
+def _log_diff_shape_once(game_pk: int, shape: str) -> None:
+    if game_pk not in _DIFF_SHAPES_LOGGED:
+        _DIFF_SHAPES_LOGGED.add(game_pk)
+        logger.info("statsapi: diff response shape for game %s: %s", game_pk, shape)
+
+
+def _diff_ops(payload: list) -> tuple[str, list[dict]]:
+    """Return (shape, patch ops) for the diff endpoint's list responses."""
+    if not payload:
+        return "empty", []
+    if all(isinstance(item, dict) and "diff" in item for item in payload):
+        ops: list[dict] = []
+        for group in payload:
+            group_ops = group.get("diff")
+            if not isinstance(group_ops, list):
+                raise ValueError("diff group is not a list of ops")
+            ops.extend(group_ops)
+        return "grouped", ops
+    return "flat", payload
+
+
 def diff(game_pk: int, since: str, base_feed: dict | None = None) -> dict:
     """Incremental feed update since a timecode, falling back to a full feed.
 
-    The diff endpoint returns either a JSON-patch list or a full feed object
-    (when the client is far behind). If patching fails or no base feed was
-    supplied, the full feed is fetched instead.
+    The diff endpoint returns a full feed object (when the client is far
+    behind), a flat JSON-patch list, or a list of {"diff": [ops]} groups. The
+    list format is unverified against live games, so the response shape is
+    logged once per game. If patching fails or no base feed was supplied, the
+    full feed is fetched instead.
     """
     payload = _get_json(DIFF_URL.format(pk=game_pk), {"startTimecode": since})
     if isinstance(payload, dict):
+        _log_diff_shape_once(game_pk, "full_feed")
         return payload
-    if isinstance(payload, list) and base_feed is not None:
+    if isinstance(payload, list):
         try:
-            return apply_json_patch(base_feed, payload)
-        except (KeyError, IndexError, TypeError, ValueError):
+            shape, ops = _diff_ops(payload)
+        except ValueError:
+            _log_diff_shape_once(game_pk, "invalid")
             return feed(game_pk)
+        _log_diff_shape_once(game_pk, shape)
+        if base_feed is not None:
+            try:
+                return apply_json_patch(base_feed, ops)
+            except (KeyError, IndexError, TypeError, ValueError):
+                return feed(game_pk)
+        return feed(game_pk)
+    _log_diff_shape_once(game_pk, type(payload).__name__)
     return feed(game_pk)

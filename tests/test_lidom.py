@@ -130,6 +130,10 @@ def test_feed_to_pitch_table_schema_and_values():
     assert list(df["pitch_number"]) == [1, 2, 1, 2]
     assert list(df["pitch_type"]) == ["FF", "SL", "CH", "CH"]
     assert list(df["half"]) == ["top", "top", "bottom", "bottom"]
+    assert df["game_date_utc"].iloc[0] == pd.Timestamp("2026-12-20T23:15:00Z")
+    # Count before each pitch (0-0 first), including a non-pitch automatic ball VB.
+    assert list(df["balls"]) == [0, 1, 0, 2]
+    assert list(df["strikes"]) == [0, 0, 0, 0]
 
     first = df.iloc[0]
     # Raw breakHorizontal was +12.0 in; stored sign is flipped to Statcast pfx_x.
@@ -175,6 +179,23 @@ def test_abs_review_attached_to_play_last_pitch():
     assert not bool(df.iloc[2]["abs_challenged"])
 
 
+def test_abs_review_in_additional_reviews():
+    feed = _feed()
+    feed["liveData"]["plays"]["allPlays"][0]["reviewDetails"] = {
+        "reviewType": "MA",
+        "isOverturned": False,
+        "challengeTeamId": 600,
+        "additionalReviews": [
+            {"reviewType": "MJ", "isOverturned": True, "challengeTeamId": 500}
+        ],
+    }
+    df = pitches.parse_feed(feed)
+    assert not bool(df.iloc[0]["abs_challenged"])
+    assert bool(df.iloc[1]["abs_challenged"])
+    assert bool(df.iloc[1]["abs_overturned"])
+    assert df.iloc[1]["abs_challenger_side"] == "fielding"
+
+
 def test_empty_feed_returns_empty_schema():
     df = pitches.parse_feed({"gameData": {"game": {"pk": 1}}, "liveData": {}})
     assert df.empty
@@ -195,6 +216,35 @@ def test_diff_returns_patch_applied_to_base(monkeypatch):
     assert out["gameData"]["weather"]["windSpeed"] == 8
     # Base feed is not mutated.
     assert base["metaData"]["wait"] == 10
+
+
+def test_diff_accepts_grouped_patch_list(monkeypatch):
+    grouped = [
+        {"diff": [{"op": "replace", "path": "/metaData/wait", "value": 12}]},
+        {"diff": [{"op": "add", "path": "/gameData/weather/windSpeed", "value": 9}]},
+    ]
+    monkeypatch.setattr(statsapi, "_get_json", lambda url, params=None, timeout=60: grouped)
+    out = statsapi.diff(999101, "20261220_231500", base_feed=_feed())
+    assert out["metaData"]["wait"] == 12
+    assert out["gameData"]["weather"]["windSpeed"] == 9
+
+
+def test_diff_logs_response_shape_once_per_game(monkeypatch, caplog):
+    import logging
+
+    caplog.set_level(logging.INFO, logger=statsapi.__name__)
+    caplog.clear()
+    payloads = [
+        [{"op": "replace", "path": "/metaData/wait", "value": 11}],
+        {"metaData": {"wait": 11}},
+    ]
+    monkeypatch.setattr(statsapi, "_get_json", lambda url, params=None, timeout=60: payloads.pop(0))
+    statsapi.diff(999102, "20261220_231500", base_feed=_feed())
+    statsapi.diff(999102, "20261220_231600", base_feed=_feed())
+    shape_logs = [r.message for r in caplog.records if "diff response shape" in r.message]
+    assert len(shape_logs) == 1
+    assert "999102" in shape_logs[0]
+    assert "flat" in shape_logs[0]
 
 
 def test_diff_returns_full_feed_when_server_sends_object(monkeypatch):
@@ -337,6 +387,15 @@ def test_grounding_check_pass_and_fail():
         "About 28 C.", {"temp_f": 82, "unit_conversions": {"temp_c": 28}}
     )
     assert not narrate.check_grounding("", FACTS)
+
+    # Sign is ignored: a -1.5 input can be written as "about 1.5% thinner".
+    negative = {"park": "Quisqueya", "dair_pct": -1.5}
+    assert narrate.check_grounding("Air is about 1.5% thinner at Quisqueya.", negative)
+    assert narrate.ungrounded_numbers("Air is about 1.5% thinner.", negative) == []
+    # Spanish decimal comma is read as a decimal point, not two numbers.
+    assert narrate.check_grounding("El aire es un 1,5% más delgado.", negative)
+    assert narrate.ungrounded_numbers("El aire es un 1,5% más delgado.", negative) == []
+    assert not narrate.check_grounding("El aire es un 2,5% más delgado.", negative)
 
 
 class _FakeClient:

@@ -47,13 +47,21 @@ def _as_list(value: Any) -> list:
     return [value]
 
 
+def _collect_reviews(source: Any, found: list[dict]) -> None:
+    for review in _as_list(source):
+        if not isinstance(review, dict):
+            continue
+        if review.get("reviewType") == ABS_REVIEW_TYPE:
+            found.append(review)
+        if review.get("additionalReviews"):
+            _collect_reviews(review["additionalReviews"], found)
+
+
 def abs_reviews(*sources: Any) -> list[dict]:
-    """Collect ABS (reviewType "MJ") review dicts from reviewDetails values."""
-    found = []
+    """Collect ABS (reviewType "MJ") reviews, including additionalReviews."""
+    found: list[dict] = []
     for source in sources:
-        for review in _as_list(source):
-            if isinstance(review, dict) and review.get("reviewType") == ABS_REVIEW_TYPE:
-                found.append(review)
+        _collect_reviews(source, found)
     return found
 
 
@@ -78,7 +86,10 @@ def parse_feed(game_feed: dict) -> pd.DataFrame:
     away_id = (teams.get("away", {}) or {}).get("id")
 
     game_pk = game.get("pk")
-    game_date = pd.Timestamp(game["gameDate"]) if game.get("gameDate") else pd.NaT
+    game_datetime = (game_data.get("datetime", {}) or {}).get("dateTime")
+    if not game_datetime:
+        game_datetime = game.get("gameDate")
+    game_date = pd.Timestamp(game_datetime) if game_datetime else pd.NaT
     venue_id = venue.get("id")
 
     plays = ((game_feed.get("liveData", {}) or {}).get("plays", {}) or {}).get(
@@ -88,7 +99,6 @@ def parse_feed(game_feed: dict) -> pd.DataFrame:
     for play in plays:
         about = play.get("about", {}) or {}
         matchup = play.get("matchup", {}) or {}
-        count = play.get("count", {}) or {}
         half = (about.get("halfInning") or "").lower() or None
         if half == "top":
             batting_team_id, fielding_team_id = away_id, home_id
@@ -103,9 +113,17 @@ def parse_feed(game_feed: dict) -> pd.DataFrame:
         last_pitch_index = pitch_indexes[-1] if pitch_indexes else None
         batter = matchup.get("batter", {}) or {}
         pitcher = matchup.get("pitcher", {}) or {}
+        # Each playEvent's count is the count AFTER that event, so a pitch uses
+        # the count from the previous event of any type (0-0 before the first).
+        balls, strikes = 0, 0
 
-        for index in pitch_indexes:
-            ev = events[index]
+        for index, ev in enumerate(events):
+            if not ev.get("isPitch"):
+                event_count = ev.get("count")
+                if isinstance(event_count, dict):
+                    balls = event_count.get("balls", balls)
+                    strikes = event_count.get("strikes", strikes)
+                continue
             details = ev.get("details", {}) or {}
             pitch_data = ev.get("pitchData", {}) or {}
             breaks = pitch_data.get("breaks", {}) or {}
@@ -151,8 +169,8 @@ def parse_feed(game_feed: dict) -> pd.DataFrame:
                 "batter_id": batter.get("id"),
                 "stand": (batter.get("batSide") or {}).get("code"),
                 "p_throws": (pitcher.get("pitchHand") or {}).get("code"),
-                "balls": count.get("balls"),
-                "strikes": count.get("strikes"),
+                "balls": balls,
+                "strikes": strikes,
                 "pitch_type": pitch_type,
                 "call_code": details.get("code"),
                 "start_speed": _num(pitch_data.get("startSpeed")),
@@ -182,6 +200,10 @@ def parse_feed(game_feed: dict) -> pd.DataFrame:
                 "abs_overturned": overturned,
                 "abs_challenger_side": side,
             })
+            event_count = ev.get("count")
+            if isinstance(event_count, dict):
+                balls = event_count.get("balls", balls)
+                strikes = event_count.get("strikes", strikes)
 
     if not rows:
         return pd.DataFrame(columns=PITCH_COLUMNS)
