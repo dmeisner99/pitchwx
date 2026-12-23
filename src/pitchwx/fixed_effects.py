@@ -32,11 +32,11 @@ def fit(
     e = Y - X @ beta
     s = pd.DataFrame(X * e[:, None]).groupby(d.game_pk.to_numpy()).sum().to_numpy()
     V = xtx_inv @ (s.T @ s) @ xtx_inv
-    se = np.sqrt(np.diag(V))
+    se = np.sqrt(np.diag(V)[:len(xs)])
     return pd.DataFrame({
         "term": xs,
         "coef": beta[:len(xs)],
-        "se": se[:len(xs)],
+        "se": se,
         "n": len(d),
         "mean_y": d[y].mean(),
     })

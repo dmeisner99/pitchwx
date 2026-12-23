@@ -54,6 +54,28 @@ def test_schedule_range_parsing_and_final_game_type_filter(monkeypatch):
             "venue": {"id": 3049, "name": "Quisqueya"},
             "teams": {"home": {}, "away": {}},
         },
+        {
+            # Rain-shortened official game.
+            "gamePk": 5, "gameDate": "2026-12-21T03:00:00Z", "officialDate": "2026-12-21",
+            "gameType": "R", "status": {"detailedState": "Completed Early"},
+            "venue": {"id": 3054, "name": "Tetelo Vargas"},
+            "teams": {"home": {}, "away": {}},
+        },
+        {
+            # Postponed games are skipped.
+            "gamePk": 6, "gameDate": "2026-12-21T04:00:00Z", "officialDate": "2026-12-21",
+            "gameType": "R", "status": {"detailedState": "Postponed"},
+            "venue": {"id": 3054, "name": "Tetelo Vargas"},
+            "teams": {"home": {}, "away": {}},
+        },
+        {
+            # Same suspended game listed again on its resumption date.
+            "gamePk": 1, "gameDate": "2026-12-22T23:15:00Z", "officialDate": "2026-12-22",
+            "gameType": "R", "status": {"detailedState": "Final"},
+            "venue": {"id": 3049, "name": "Quisqueya"},
+            "teams": {"home": {"team": {"id": 10, "name": "Home"}},
+                      "away": {"team": {"id": 20, "name": "Away"}}},
+        },
     ]}]}
     seen = {}
 
@@ -69,13 +91,15 @@ def test_schedule_range_parsing_and_final_game_type_filter(monkeypatch):
     assert seen["endDate"] == "2026-12-21"
     assert seen["gameType"] == "R,L"
     assert "probablePitcher" in seen["hydrate"]
-    assert list(schedule["game_pk"]) == [1, 2, 3, 4]
+    assert list(schedule["game_pk"]) == [1, 2, 3, 4, 5, 6, 1]
     # Missing officialDate falls back to the schedule day's date.
     assert schedule.loc[schedule.game_pk == 2, "official_date"].iloc[0] == "2026-12-20"
 
     final = backfill.filter_final_games(schedule)
-    assert list(final["game_pk"]) == [1, 2]
+    assert list(final["game_pk"]) == [1, 2, 5]
     assert set(final["game_type"]) == {"R", "L"}
+    assert final.loc[final.game_pk == 5, "status"].iloc[0] == "Completed Early"
+    assert final["game_pk"].is_unique
 
 
 # --- resume and raw feed storage -------------------------------------------
@@ -131,9 +155,12 @@ def test_weather_cache_fetches_only_missing_days(tmp_path):
     out = backfill.update_weather_cache(
         "MDJB", 2026, cache_dir, date(2026, 10, 1), date(2026, 10, 5), fetcher=fake_fetch
     )
-    assert calls == [("MDJB", date(2026, 10, 4), date(2026, 10, 5))]
+    # Last two cached days (Oct 2-3) are refetched along with the missing days (Oct 4-5).
+    assert calls == [("MDJB", date(2026, 10, 2), date(2026, 10, 5))]
     assert out["valid"].dt.date.nunique() == 5
     assert (cache_dir / "MDJB_2026.parquet").exists()
+    # Refetched rows replace old rows at the same timestamp.
+    assert out.loc[out["valid"].dt.date == date(2026, 10, 2), "tmpf"].iloc[0] == 83.0
 
     calls.clear()
     refreshed = backfill.update_weather_cache(
@@ -284,23 +311,26 @@ def test_backfill_run_writes_parquet_outputs(tmp_path, monkeypatch):
             "drct": [90], "sknt": [5], "gust": [np.nan],
         })
 
-    pitches_df, games_df = backfill.run_backfill(
+    pitches_df, games_df, game_air_df = backfill.run_backfill(
         2026, start=date(2026, 12, 20), end=date(2026, 12, 20), out=tmp_path,
-        fetcher=lambda pk: feed, metar_fetcher=fake_metars,
+        fetcher=lambda pk: feed, metar_fetcher=fake_metars, station_pause=0,
     )
     assert len(pitches_df) == 4
     assert set(pitches_df["season"]) == {2026}
+    assert set(pitches_df["air_segment"]) == {0}
     assert list(games_df["game_pk"]) == [999001]
-    row = games_df.iloc[0]
+    assert list(game_air_df["game_pk"]) == [999001]
+    row = game_air_df.iloc[0]
     assert row["air_source"] == "primary"
     assert row["station"] == "MDJB"
     assert row["elevation_source"] == "station"
     assert row["elevation_ft"] == pytest.approx(100.0)
-    assert "dair_pct" in games_df.columns
+    assert "dair_pct" in game_air_df.columns
     assert bool(row["thin_norm"])
     assert (tmp_path / "raw" / "999001.json.gz").exists()
     assert (tmp_path / "lidom_pitches_2026.parquet").exists()
     assert (tmp_path / "lidom_games_2026.parquet").exists()
+    assert (tmp_path / "lidom_game_air_2026.parquet").exists()
     # All five park stations were cached from October 1 through the game date.
     assert len(metar_calls) == 5
     assert metar_calls[0][1] == date(2026, 10, 1)
@@ -327,6 +357,7 @@ def _write_synthetic_movement_season(out_dir: Path, slope: float = 1.0) -> None:
             rho = 1.20 * (1.0 + dair / 100.0)
             game_rows.append({
                 "game_pk": game_pk,
+                "air_segment": 0,
                 "venue_id": venue,
                 "rho": rho,
                 "dair_pct": dair,
@@ -344,6 +375,7 @@ def _write_synthetic_movement_season(out_dir: Path, slope: float = 1.0) -> None:
                         )
                         pitch_rows.append({
                             "game_pk": game_pk,
+                            "air_segment": 0,
                             "pitcher_id": pitcher_id,
                             "pitcher_name": f"Pitcher {pitcher_id}",
                             "pitch_type": pitch_type,
@@ -359,7 +391,7 @@ def _write_synthetic_movement_season(out_dir: Path, slope: float = 1.0) -> None:
         out_dir / "lidom_pitches_2026.parquet", index=False
     )
     pd.DataFrame(game_rows).to_parquet(
-        out_dir / "lidom_games_2026.parquet", index=False
+        out_dir / "lidom_game_air_2026.parquet", index=False
     )
 
 
@@ -382,3 +414,126 @@ def test_movement_recovers_known_density_slope(tmp_path):
     assert written == (tmp_path / "lidom_movement_2026.txt").read_text(
         encoding="utf-8"
     ).strip()
+
+
+# --- suspended games, retries and sample cleaning ---------------------------
+
+def test_assign_air_segments_splits_suspended_games():
+    pitches = pd.DataFrame({
+        "game_pk": [1, 1, 1, 1, 2, 2],
+        "start_time_utc": pd.to_datetime([
+            "2026-12-20T23:15:00Z", "2026-12-20T23:20:00Z",
+            "2026-12-21T00:15:00Z", "2026-12-21T00:50:00Z",
+            "2026-12-20T23:15:00Z", "2026-12-20T23:25:00Z",
+        ], utc=True),
+    })
+    out = backfill.assign_air_segments(pitches)
+    # Game 1 has a 2h55m gap from 23:20 to 00:15: still segment 0.
+    assert list(out.loc[out.game_pk == 1, "air_segment"]) == [0, 0, 0, 0]
+    assert list(out.loc[out.game_pk == 2, "air_segment"]) == [0, 0]
+
+    pitches2 = pitches.copy()
+    pitches2.loc[2, "start_time_utc"] = pd.Timestamp("2026-12-22T23:00:00Z")
+    pitches2.loc[3, "start_time_utc"] = pd.Timestamp("2026-12-22T23:30:00Z")
+    out2 = backfill.assign_air_segments(pitches2)
+    assert list(out2.loc[out2.game_pk == 1, "air_segment"]) == [0, 0, 1, 1]
+
+    games = pd.DataFrame([
+        {"game_pk": 1, "venue_id": 3049, "start_utc": pd.Timestamp("2026-12-20T23:15Z")},
+        {"game_pk": 2, "venue_id": 3049, "start_utc": pd.Timestamp("2026-12-20T23:15Z")},
+    ])
+    rows = backfill.build_game_air_rows(games, out2)
+    assert list(zip(rows["game_pk"], rows["air_segment"], strict=True)) == [
+        (1, 0), (1, 1), (2, 0)
+    ]
+    assert rows.loc[rows.air_segment == 1, "first_pitch_utc"].iloc[0] == pd.Timestamp(
+        "2026-12-22T23:00:00Z"
+    )
+
+
+def test_iem_retries_and_fails_clearly():
+    import requests
+
+    calls = []
+    sleeps = []
+
+    def flaky(station, start, end):
+        calls.append((station, start, end))
+        if len(calls) < 3:
+            raise requests.exceptions.HTTPError(
+                response=type("R", (), {"status_code": 429})()
+            )
+        return pd.DataFrame({"ok": [1]})
+
+    out = backfill.fetch_metars_with_retry(
+        "MDJB", date(2026, 10, 1), date(2026, 10, 2),
+        fetcher=flaky, sleep=sleeps.append,
+    )
+    assert len(out) == 1
+    assert len(calls) == 3
+    assert sleeps == [10, 30]
+
+    calls.clear()
+    sleeps.clear()
+
+    def always_down(station, start, end):
+        raise requests.exceptions.ConnectionError("reset")
+
+    with pytest.raises(RuntimeError, match="IEM METAR fetch failed for station MDJB"):
+        backfill.fetch_metars_with_retry(
+            "MDJB", date(2026, 10, 1), date(2026, 10, 2),
+            fetcher=always_down, sleep=sleeps.append,
+        )
+    assert sleeps == [10, 30, 90]
+    assert len(calls) == 0
+
+
+def test_movement_sample_drops_impossible_counts_and_joins_segments():
+    rows = []
+    for i in range(30):
+        rows.append({
+            "game_pk": 1, "air_segment": i % 2, "pitcher_id": 1,
+            "pitcher_name": "A", "pitch_type": "FF", "movement_in": 14.0,
+            "start_speed": 94.0, "stand": "R", "p_throws": "R",
+            "balls": 1, "strikes": 3,  # impossible, should be dropped
+        })
+    clean = pd.DataFrame([{
+        "game_pk": 1, "air_segment": 0, "pitcher_id": 1, "pitcher_name": "A",
+        "pitch_type": "FF", "movement_in": 14.0, "start_speed": 94.0,
+        "stand": "R", "p_throws": "R", "balls": 4, "strikes": 2,
+    }])
+    pitches = pd.concat([pd.DataFrame(rows), clean], ignore_index=True)
+    air = pd.DataFrame([
+        {"game_pk": 1, "air_segment": 0, "venue_id": 3049, "dair_pct": -1.0,
+         "rho": 1.188, "temp_f": 80.0, "dewpoint_f": 70.0,
+         "altimeter_inhg": 29.9, "elevation_ft": 100.0},
+        {"game_pk": 1, "air_segment": 1, "venue_id": 3049, "dair_pct": 1.0,
+         "rho": 1.212, "temp_f": 78.0, "dewpoint_f": 68.0,
+         "altimeter_inhg": 29.9, "elevation_ft": 100.0},
+    ])
+    sample, controls = movement.build_sample(pitches, air, min_pitches=1)
+    assert sample.empty  # all rows had impossible counts
+
+    ok = pd.concat([clean.assign(strikes=2, balls=1)], ignore_index=True)
+    sample2, controls2 = movement.build_sample(ok, air, min_pitches=1)
+    assert len(sample2) == 1
+    assert sample2.iloc[0]["dair_pct"] == pytest.approx(-1.0)
+    assert "same_side" in controls2
+
+
+def test_fit_ignores_degenerate_control_warnings():
+    import warnings
+
+    rng = np.random.default_rng(0)
+    df = pd.DataFrame({
+        "game_pk": np.repeat(np.arange(10), 20),
+        "fe": np.tile(np.repeat(np.arange(5), 4), 10),
+        "y": rng.normal(size=200),
+        "x": rng.normal(size=200),
+        "degenerate": 1.0,
+    })
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        out = movement.fit(df, "y", ["x"], ["degenerate"], "fe")
+    assert list(out["term"]) == ["x"]
+    assert np.all(np.isfinite(out["se"]))

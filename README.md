@@ -126,21 +126,27 @@ python scripts/lidom_movement.py --season 2026
 ```
 
 `lidom_backfill.py` accepts `--start`, `--end`, `--out`, `--refresh-weather` and
-`--refetch`. It writes `lidom_pitches_<season>.parquet`, `lidom_games_<season>.parquet`
-(with matched METAR air density and `dair_pct`), the raw feeds under `raw/`, and METAR
-caches under `metars/`. `lidom_movement.py` runs the same within pitcher x pitch-type
-fixed-effects regression as `movement_channel.py` and prints the LIDOM movement
-coefficient next to MLB's +1.00 +/- 0.02, writing `lidom_movement_<season>.txt`.
+`--refetch`. It writes `lidom_pitches_<season>.parquet` (with `air_segment`),
+`lidom_games_<season>.parquet` (game metadata and first pitch), and
+`lidom_game_air_<season>.parquet` (one row per game x air segment, with matched METAR
+air density and `dair_pct` per park), plus the raw feeds under `raw/` and METAR caches
+under `metars/`. Suspended games are split into air segments at any gap over three
+hours so each segment gets its own weather. `lidom_movement.py` runs the same within
+pitcher x pitch-type fixed-effects regression as `movement_channel.py`, joins pitches
+to game air on `game_pk` and `air_segment`, and prints the LIDOM movement coefficient
+next to MLB's +1.00 +/- 0.02, writing `lidom_movement_<season>.txt`.
 
 The `.github/workflows/lidom_backfill.yml` workflow runs nightly during the season
-(10:17 UTC, October–February) and on demand. Storage options:
+(10:17 UTC, October–February) and on demand (season and end date only). Storage
+options:
 
-- **Private repository:** the workflow uploads `<out>` (excluding `raw/`) as a 30-day
-  Actions artifact. Public repositories never upload an artifact.
-- **Private data repository:** if repository variable `PITCHWX_DATA_REPO` and secret
-  `PITCHWX_DATA_TOKEN` are both set, the workflow pushes `<out>` (excluding `raw/`) to
-  that private repository. Otherwise it skips the push and prints a warning explaining
-  why.
+- **Private data repository (required for scheduled runs):** set repository variable
+  `PITCHWX_DATA_REPO` and secret `PITCHWX_DATA_TOKEN`. The workflow restores `<out>`
+  (including `raw/`, so existing games are never refetched) before the backfill and
+  pushes `<out>` back afterwards. If either is missing, the scheduled run prints a
+  warning and stops before fetching anything.
+- **Private repository artifact:** a private repository also uploads `<out>` excluding
+  `raw/` as a 30-day Actions artifact. Public repositories never upload an artifact.
 - Configure repository secrets `DEEPSEEK_API_KEY` and `ALERT_WEBHOOK_URL` (and optional
   variable `DEEPSEEK_MODEL`) for later phases; the backfill itself needs no secrets.
 

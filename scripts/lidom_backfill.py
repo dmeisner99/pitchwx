@@ -16,6 +16,7 @@ import gzip
 import json
 import logging
 import math
+import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable
@@ -35,6 +36,11 @@ USER_AGENT = "pitchwx/0.1 (+https://github.com/dmeisner99/pitchwx; LIDOM researc
 M_TO_FT = 3.28084
 WEATHER_TOLERANCE_MIN = 90
 MIN_NORM_GAMES = 10
+FINAL_STATUSES = ("Final", "Completed Early")
+SUSPENDED_GAP_HOURS = 3
+IEM_RETRY_DELAYS_S = (10, 30, 90)
+STATION_PAUSE_S = 4.0
+REFETCH_CACHED_TAIL_DAYS = 2
 
 # Checked 2026-12-23, in metres (used if the IEM station list cannot be fetched).
 FALLBACK_STATION_ELEVATION_M = {
@@ -55,23 +61,32 @@ GAME_COLUMNS = [
     "game_pk", "official_date", "start_utc", "first_pitch_utc", "venue_id",
     "home_team", "away_team", "game_type", "weather_temp_f", "weather_wind",
     "weather_condition",
+]
+GAME_AIR_COLUMNS = [
+    "game_pk", "air_segment", "venue_id", "first_pitch_utc",
 ] + AIR_COLUMNS
 
 
 def filter_final_games(
     schedule: pd.DataFrame, game_types: tuple[str, ...] = ("R", "L")
 ) -> pd.DataFrame:
-    """Keep Final games of the requested types (regular season and round robin)."""
+    """Keep completed games of the requested types, one row per game_pk.
+
+    "Completed Early" covers rain-shortened official games; "Postponed" is
+    skipped. Suspended games can appear on both the original and resumption
+    dates, so duplicate game_pk rows are dropped.
+    """
     if schedule is None:
         return pd.DataFrame()
     if schedule.empty:
         return schedule.copy()
     mask = (
-        schedule["status"].astype(str).str.strip().eq("Final")
+        schedule["status"].astype(str).str.strip().isin(list(FINAL_STATUSES))
         & schedule["game_type"].isin(list(game_types))
         & schedule["game_pk"].notna()
     )
-    return schedule.loc[mask].copy().reset_index(drop=True)
+    out = schedule.loc[mask].copy()
+    return out.drop_duplicates(subset=["game_pk"], keep="first").reset_index(drop=True)
 
 
 def raw_feed_path(raw_dir: Path | str, game_pk: int) -> Path:
@@ -196,6 +211,48 @@ def _contiguous_ranges(days: list[date]) -> list[tuple[date, date]]:
     return ranges
 
 
+def _is_retryable_iem_error(exc: Exception) -> bool:
+    """429, 5xx and connection/timeout errors from the IEM archive are retryable."""
+    if isinstance(exc, requests.exceptions.HTTPError):
+        status = getattr(exc.response, "status_code", None)
+        return status == 429 or (status is not None and 500 <= status < 600)
+    return isinstance(
+        exc,
+        (requests.exceptions.ConnectionError, requests.exceptions.Timeout,
+         requests.exceptions.ChunkedEncodingError, ConnectionError, TimeoutError),
+    )
+
+
+def fetch_metars_with_retry(
+    station: str,
+    start: date,
+    end: date,
+    fetcher: Callable[[str, date, date], pd.DataFrame] | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+    delays: tuple[float, ...] = IEM_RETRY_DELAYS_S,
+) -> pd.DataFrame:
+    """Fetch IEM METARs, retrying 429/5xx/connection errors with 10, 30, 90 s backoff."""
+    fetch = fetcher or fetch_metars
+    last_error: Exception | None = None
+    for delay in (*delays, 0.0):
+        try:
+            return fetch(station, start, end)
+        except Exception as exc:  # noqa: BLE001 - classified below
+            if not _is_retryable_iem_error(exc):
+                raise
+            last_error = exc
+            if delay:
+                logger.warning(
+                    "IEM request for %s (%s..%s) failed (%s); retrying in %ss",
+                    station, start, end, exc, delay,
+                )
+                sleep(delay)
+    raise RuntimeError(
+        f"IEM METAR fetch failed for station {station} ({start}..{end}) "
+        f"after {len(delays) + 1} attempts: {last_error}"
+    ) from last_error
+
+
 def update_weather_cache(
     station: str,
     season: int,
@@ -204,13 +261,19 @@ def update_weather_cache(
     end: date,
     refresh: bool = False,
     fetcher: Callable[[str, date, date], pd.DataFrame] | None = None,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> pd.DataFrame:
-    """Load or update one station's season METAR cache, fetching only missing days."""
+    """Load or update one station's season METAR cache, fetching only needed days.
+
+    The last two cached days are always refetched so reports added later on an
+    in-progress day are picked up. New rows replace old rows at the same
+    timestamp.
+    """
     cache_dir = Path(cache_dir)
     cache_dir.mkdir(parents=True, exist_ok=True)
     station = station.upper()
     path = cache_dir / f"{station}_{season}.parquet"
-    fetch = fetcher or fetch_metars
+    fetch = fetcher or (lambda s, a, b: fetch_metars_with_retry(s, a, b, sleep=sleep))
 
     existing = None
     if path.exists() and not refresh:
@@ -225,6 +288,10 @@ def update_weather_cache(
         existing = existing.copy()
         existing["valid"] = pd.to_datetime(existing["valid"], utc=True, errors="coerce")
         covered = set(existing["valid"].dropna().dt.date)
+    if covered and not refresh:
+        # Drop the most recent cached days from "covered" so they are fetched again.
+        for day in sorted(covered)[-REFETCH_CACHED_TAIL_DAYS:]:
+            covered.discard(day)
     missing = [day for day in _date_range(start, end) if day not in covered]
 
     frames: list[pd.DataFrame] = []
@@ -243,7 +310,8 @@ def update_weather_cache(
         combined = pd.concat(frames, ignore_index=True)
         if "valid" in combined.columns:
             combined["valid"] = pd.to_datetime(combined["valid"], utc=True, errors="coerce")
-            combined = combined.drop_duplicates(subset=["valid"]).sort_values("valid")
+            combined = combined.drop_duplicates(subset=["valid"], keep="last")
+            combined = combined.sort_values("valid")
         combined = combined.reset_index(drop=True)
 
     if fetched_any or not path.exists():
@@ -474,6 +542,57 @@ def assign_game_air(
     return compute_dair_pct(out)
 
 
+def assign_air_segments(
+    pitches_df: pd.DataFrame, max_gap_hours: float = SUSPENDED_GAP_HOURS
+) -> pd.DataFrame:
+    """Number air segments within each game, splitting at gaps over max_gap_hours."""
+    out = pitches_df.copy()
+    if out.empty:
+        out["air_segment"] = pd.Series(dtype=int)
+        return out
+    out["air_segment"] = 0
+    if "start_time_utc" not in out.columns:
+        return out
+    gap_limit = pd.Timedelta(hours=max_gap_hours)
+    for _, group in out.groupby("game_pk", sort=False):
+        times = pd.to_datetime(group["start_time_utc"], utc=True, errors="coerce")
+        order = times.sort_values(kind="mergesort").index
+        sorted_times = times.loc[order]
+        gaps = sorted_times.diff()
+        segment = (gaps > gap_limit).fillna(False).cumsum()
+        out.loc[order, "air_segment"] = segment.astype(int).to_numpy()
+    return out
+
+
+def build_game_air_rows(
+    games_df: pd.DataFrame, pitches_df: pd.DataFrame
+) -> pd.DataFrame:
+    """One row per game_pk x air_segment with that segment's first pitch time."""
+    rows = []
+    for _, game in games_df.iterrows():
+        game_pk = game.get("game_pk")
+        venue_id = game.get("venue_id")
+        start_utc = game.get("start_utc")
+        game_pitches = pitches_df[pitches_df["game_pk"] == game_pk]
+        if game_pitches.empty:
+            rows.append({
+                "game_pk": game_pk, "air_segment": 0, "venue_id": venue_id,
+                "first_pitch_utc": pd.NaT, "start_utc": start_utc,
+            })
+            continue
+        for segment, group in game_pitches.groupby("air_segment", sort=True):
+            rows.append({
+                "game_pk": game_pk,
+                "air_segment": int(segment),
+                "venue_id": venue_id,
+                "first_pitch_utc": pd.to_datetime(
+                    group["start_time_utc"], utc=True, errors="coerce"
+                ).min(),
+                "start_utc": start_utc,
+            })
+    return pd.DataFrame(rows)
+
+
 def _game_date_values(games: pd.DataFrame) -> list[date]:
     dates: list[date] = []
     if games.empty:
@@ -488,16 +607,21 @@ def _game_date_values(games: pd.DataFrame) -> list[date]:
 
 
 def _empty_pitches() -> pd.DataFrame:
-    return pd.DataFrame(columns=[*pitches.PITCH_COLUMNS, "season"])
+    return pd.DataFrame(columns=[*pitches.PITCH_COLUMNS, "air_segment", "season"])
 
 
 def _empty_games() -> pd.DataFrame:
     return pd.DataFrame(columns=GAME_COLUMNS)
 
 
+def _empty_game_air() -> pd.DataFrame:
+    return pd.DataFrame(columns=GAME_AIR_COLUMNS)
+
+
 def print_summary(
     pitches_df: pd.DataFrame,
     games_df: pd.DataFrame,
+    game_air_df: pd.DataFrame,
     out_dir: Path | str,
 ) -> None:
     """Print games, pitches, tracking completeness, air sources and park counts."""
@@ -510,13 +634,15 @@ def print_summary(
     print(f"Saved to {out_dir}")
     print(f"Games: {n_games:,}; pitches: {n_pitches:,}")
     print(f"Pitches with speed, spin and induced vertical break: {tracking * 100:.1f}%")
-    if not games_df.empty:
-        sources = games_df["air_source"].value_counts(dropna=False)
+    if not game_air_df.empty:
+        n_air = len(game_air_df)
+        sources = game_air_df["air_source"].value_counts(dropna=False)
         shares = ", ".join(
-            f"{source}: {sources.get(source, 0) / n_games * 100:.1f}%"
+            f"{source}: {sources.get(source, 0) / n_air * 100:.1f}%"
             for source in ("primary", "backup", "none")
         )
-        print(f"Air source share: {shares}")
+        print(f"Game air rows: {n_air:,}; air source share: {shares}")
+    if not games_df.empty:
         parks = config.load_lidom_parks().set_index("venue_id")["park"].to_dict()
         counts = games_df.groupby("venue_id").size()
         per_park = ", ".join(
@@ -524,10 +650,11 @@ def print_summary(
             for venue_id, count in counts.items()
         )
         print(f"Games per park: {per_park}")
-        if games_df.get("thin_norm", pd.Series(dtype=bool)).any():
-            print(f"thin_norm: at least one park has fewer than {MIN_NORM_GAMES} games "
-                  "with air data; dair_pct is still computed.")
-        if (games_df.get("elevation_source") == "station").any():
+    if not game_air_df.empty:
+        if game_air_df.get("thin_norm", pd.Series(dtype=bool)).any():
+            print(f"thin_norm: at least one park has fewer than {MIN_NORM_GAMES} air rows; "
+                  "dair_pct is still computed.")
+        if (game_air_df.get("elevation_source") == "station").any():
             print("Note: some parks used station elevation; absolute rho is provisional "
                   "until lidom_parks.csv elevation_ft is filled in.")
 
@@ -542,8 +669,10 @@ def run_backfill(
     *,
     fetcher: Callable[[int], dict] | None = None,
     metar_fetcher: Callable[[str, date, date], pd.DataFrame] | None = None,
-) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Run the LIDOM backfill and write pitches/games Parquet files."""
+    station_pause: float = STATION_PAUSE_S,
+    sleep: Callable[[float], None] = time.sleep,
+) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Run the LIDOM backfill and write pitches, games and game-air Parquet files."""
     out_dir = Path(out if out is not None else config.data_dir())
     out_dir.mkdir(parents=True, exist_ok=True)
     raw_dir = out_dir / "raw"
@@ -563,7 +692,7 @@ def run_backfill(
         feed = get_game_feed(game_pk, raw_dir, refetch=refetch, fetcher=fetcher)
         game_pitches = pitches.parse_feed(feed)
         if not game_pitches.empty:
-            game_pitches = game_pitches.copy()
+            game_pitches = assign_air_segments(game_pitches)
             game_pitches["season"] = int(season)
             pitch_frames.append(game_pitches)
             first_pitch = game_pitches["start_time_utc"].min()
@@ -587,7 +716,7 @@ def run_backfill(
 
     if pitch_frames:
         pitches_df = pd.concat(pitch_frames, ignore_index=True)
-        pitches_df = pitches_df[[*pitches.PITCH_COLUMNS, "season"]]
+        pitches_df = pitches_df[[*pitches.PITCH_COLUMNS, "air_segment", "season"]]
     else:
         pitches_df = _empty_pitches()
 
@@ -596,32 +725,39 @@ def run_backfill(
         for col in GAME_COLUMNS:
             if col not in games_df.columns:
                 games_df[col] = np.nan
-        game_dates = _game_date_values(games_df)
+        games_df = games_df[GAME_COLUMNS]
+        game_air_df = build_game_air_rows(games_df, pitches_df)
+        air_dates = _game_date_values(game_air_df)
+        game_dates = _game_date_values(games_df) + air_dates
         weather_start = date(season, 10, 1)
         weather_end = max(game_dates) if game_dates else end_date
         stations = _all_park_stations()
-        weather_by_station = {
-            station: update_weather_cache(
+        weather_by_station = {}
+        for i, station in enumerate(stations):
+            if i and station_pause:
+                sleep(station_pause)
+            weather_by_station[station] = update_weather_cache(
                 station, season, metar_dir, weather_start, weather_end,
-                refresh=refresh_weather, fetcher=metar_fetcher,
+                refresh=refresh_weather, fetcher=metar_fetcher, sleep=sleep,
             )
-            for station in stations
-        }
         station_elevations = load_station_elevations(out_dir)
-        games_df = assign_game_air(
-            games_df, weather_by_station, config.load_lidom_parks(),
+        game_air_df = assign_game_air(
+            game_air_df, weather_by_station, config.load_lidom_parks(),
             station_elevations, set(),
         )
-        games_df = games_df[GAME_COLUMNS]
+        game_air_df = game_air_df[GAME_AIR_COLUMNS]
     else:
         games_df = _empty_games()
+        game_air_df = _empty_game_air()
 
     pitches_path = out_dir / f"lidom_pitches_{season}.parquet"
     games_path = out_dir / f"lidom_games_{season}.parquet"
+    air_path = out_dir / f"lidom_game_air_{season}.parquet"
     pitches_df.to_parquet(pitches_path, index=False)
     games_df.to_parquet(games_path, index=False)
-    print_summary(pitches_df, games_df, out_dir)
-    return pitches_df, games_df
+    game_air_df.to_parquet(air_path, index=False)
+    print_summary(pitches_df, games_df, game_air_df, out_dir)
+    return pitches_df, games_df, game_air_df
 
 
 def main(argv: list[str] | None = None) -> None:

@@ -33,15 +33,21 @@ PITCH_GROUPS = {
 
 
 def load_season(season: int, data_dir: Path | str) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Read the backfilled pitches and games Parquet files for a season."""
+    """Read backfilled pitches and per-segment game air rows for a season."""
     data_dir = Path(data_dir)
     pitches_path = data_dir / f"lidom_pitches_{season}.parquet"
+    air_path = data_dir / f"lidom_game_air_{season}.parquet"
     games_path = data_dir / f"lidom_games_{season}.parquet"
     if not pitches_path.exists():
         raise SystemExit(f"Missing {pitches_path}; run scripts/lidom_backfill.py first")
-    if not games_path.exists():
-        raise SystemExit(f"Missing {games_path}; run scripts/lidom_backfill.py first")
-    return pd.read_parquet(pitches_path), pd.read_parquet(games_path)
+    if not air_path.exists():
+        if games_path.exists():
+            # Backward compatibility with earlier one-row-per-game files.
+            games = pd.read_parquet(games_path)
+            games["air_segment"] = 0
+            return pd.read_parquet(pitches_path), games
+        raise SystemExit(f"Missing {air_path}; run scripts/lidom_backfill.py first")
+    return pd.read_parquet(pitches_path), pd.read_parquet(air_path)
 
 
 def prepare_games(games: pd.DataFrame) -> pd.DataFrame:
@@ -111,15 +117,29 @@ def build_sample(
     p = p[p["ptype"].notna()].copy()
 
     g = prepare_games(games_df)
-    keep = ["game_pk", "dair_pct", "d_temp", "d_press"]
+    keep = ["game_pk", "air_segment", "dair_pct", "d_temp", "d_press"]
     for col in keep:
         if col not in g.columns:
-            g[col] = np.nan
-    p = p.merge(g[keep].drop_duplicates("game_pk"), on="game_pk", how="left")
+            g[col] = 0 if col == "air_segment" else np.nan
+    if "air_segment" not in p.columns:
+        p["air_segment"] = 0
+    p["air_segment"] = pd.to_numeric(p["air_segment"], errors="coerce").fillna(0).astype(int)
+    g["air_segment"] = pd.to_numeric(g["air_segment"], errors="coerce").fillna(0).astype(int)
+    p = p.merge(
+        g[keep].drop_duplicates(["game_pk", "air_segment"]),
+        on=["game_pk", "air_segment"], how="left",
+    )
     p = p[p["movement_in"] > 1.0]
     p = p[p["dair_pct"].notna()]
     if p.empty:
         return p, []
+
+    if {"balls", "strikes"} <= set(p.columns):
+        balls = pd.to_numeric(p["balls"], errors="coerce")
+        strikes = pd.to_numeric(p["strikes"], errors="coerce")
+        p = p[~((balls > 3) | (strikes > 2))].copy()
+        if p.empty:
+            return p, []
 
     group_size = p.groupby(["pitcher_id", "ptype"])["ptype"].transform("size")
     p = p[group_size >= min_pitches].copy()
@@ -151,7 +171,8 @@ def within_park_sd(games_df: pd.DataFrame) -> tuple[float, pd.Series]:
     if "venue_id" not in g.columns:
         g["venue_id"] = "all"
     g["dair_pct"] = pd.to_numeric(g["dair_pct"], errors="coerce")
-    g = g[g["dair_pct"].notna()].drop_duplicates("game_pk")
+    subset = ["game_pk", "air_segment"] if "air_segment" in g.columns else ["game_pk"]
+    g = g[g["dair_pct"].notna()].drop_duplicates(subset)
     if g.empty:
         return float("nan"), pd.Series(dtype=float)
     per_park = g.groupby("venue_id")["dair_pct"].std()
