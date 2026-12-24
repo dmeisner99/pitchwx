@@ -52,19 +52,8 @@ jobs:
       - name: Restore private data from private repository
         if: ${{ steps.storage.outputs.push == 'true' }}
         env:
-          DATA_REPO: ${{ vars.PITCHWX_DATA_REPO }}
-          DATA_TOKEN: ${{ secrets.PITCHWX_DATA_TOKEN }}
-        run: |
-          set -euo pipefail
-          work="$(mktemp -d)"
-          git clone --depth 1 "https://x-access-token:${DATA_TOKEN}@github.com/${DATA_REPO}.git" "${work}"
-          mkdir -p "${PITCHWX_DATA_DIR}"
-          if [ -d "${work}/data_private" ]; then
-            cp -R "${work}/data_private/." "${PITCHWX_DATA_DIR}/"
-            echo "Restored private data (including raw feeds) from ${DATA_REPO}"
-          else
-            echo "Private data repository has no data_private directory yet"
-          fi
+          DATA_URL: https://x-access-token:${{ secrets.PITCHWX_DATA_TOKEN }}@github.com/${{ vars.PITCHWX_DATA_REPO }}.git
+        run: scripts/lidom_data_store.sh restore
       - uses: actions/setup-python@v5
         if: ${{ steps.storage.outputs.skip != 'true' }}
         with:
@@ -117,23 +106,8 @@ jobs:
       - name: Push private data to private repository
         if: ${{ steps.storage.outputs.push == 'true' && steps.storage.outputs.skip != 'true' }}
         env:
-          DATA_REPO: ${{ vars.PITCHWX_DATA_REPO }}
-          DATA_TOKEN: ${{ secrets.PITCHWX_DATA_TOKEN }}
-        run: |
-          set -euo pipefail
-          work="$(mktemp -d)"
-          git clone --depth 1 "https://x-access-token:${DATA_TOKEN}@github.com/${DATA_REPO}.git" "${work}"
-          cd "${work}"
-          default_branch="$(git branch --show-current)"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout --orphan lidom-data-snapshot
-          git rm -rf .
-          mkdir -p data_private
-          cp -R "${PITCHWX_DATA_DIR}/." data_private/
-          git add -A data_private
-          git commit -m "LIDOM private data $(date -u +%FT%TZ)"
-          git push --force origin "HEAD:refs/heads/${default_branch}"
+          DATA_URL: https://x-access-token:${{ secrets.PITCHWX_DATA_TOKEN }}@github.com/${{ vars.PITCHWX_DATA_REPO }}.git
+        run: scripts/lidom_data_store.sh save
       - name: Warn when private storage is not configured
         if: ${{ steps.storage.outputs.push != 'true' && steps.storage.outputs.skip != 'true' }}
         env:

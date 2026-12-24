@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import math
+import os
+import subprocess
 import sys
 from datetime import date, timedelta
 from pathlib import Path
@@ -667,14 +669,64 @@ def test_pregame_public_logs_no_report_text(monkeypatch, capsys):
     assert "EN:" not in output
 
 
-def test_backfill_workflow_uses_one_commit_orphan_snapshot():
-    workflow = (
-        Path(__file__).resolve().parents[1]
-        / ".github" / "workflows" / "lidom_backfill.yml"
-    ).read_text(encoding="utf-8")
-    assert "git checkout --orphan lidom-data-snapshot" in workflow
-    assert "git rm -rf ." in workflow
-    assert "git push --force origin" in workflow
+def _git(*args, cwd=None):
+    return subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True,
+                          text=True).stdout.strip()
+
+
+def _store(command, url, folder, **env):
+    root = Path(__file__).resolve().parents[1]
+    return subprocess.run(
+        ["bash", str(root / "scripts" / "lidom_data_store.sh"), command],
+        env={**os.environ, "DATA_URL": str(url), "PITCHWX_DATA_DIR": str(folder), **env},
+        capture_output=True, text=True)
+
+
+@pytest.fixture
+def data_repo(tmp_path):
+    """A data repository whose main branch already holds other data."""
+    bare, work = tmp_path / "data.git", tmp_path / "work"
+    _git("init", "-q", "--bare", "-b", "main", str(bare))
+    _git("init", "-q", "-b", "main", str(work))
+    (work / "raw").mkdir()
+    (work / "raw" / "mlb.txt").write_text("existing data")
+    _git("add", "-A", cwd=work)
+    _git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "x", cwd=work)
+    _git("push", "-q", str(bare), "main", cwd=work)
+    return bare
+
+
+def test_data_store_never_touches_the_main_branch(tmp_path, data_repo):
+    before = _git("rev-parse", "main", cwd=data_repo)
+    folder = tmp_path / "data_private"
+    empty = _store("restore", data_repo, folder)
+    assert empty.returncode == 0 and "starting empty" in empty.stdout
+    for night in ("one", "two"):
+        (folder / f"{night}.txt").write_text(night)
+        assert _store("save", data_repo, folder).returncode == 0
+    assert _git("rev-parse", "main", cwd=data_repo) == before
+    assert _git("rev-list", "--count", "lidom-data", cwd=data_repo) == "1"
+    copy = tmp_path / "copy"
+    assert _store("restore", data_repo, copy).returncode == 0
+    assert sorted(p.name for p in copy.iterdir()) == ["one.txt", "two.txt"]
+
+
+def test_data_store_refuses_main_and_fails_on_a_bad_address(tmp_path, data_repo):
+    folder = tmp_path / "data_private"
+    folder.mkdir()
+    (folder / "a.txt").write_text("a")
+    refused = _store("save", data_repo, folder, DATA_BRANCH="main")
+    assert refused.returncode != 0 and "Refusing" in refused.stderr
+    assert _store("restore", tmp_path / "missing.git", folder).returncode != 0
+
+
+def test_workflows_only_reach_the_data_repo_through_the_store_script():
+    folder = Path(__file__).resolve().parents[1] / ".github" / "workflows"
+    for name in ("lidom_backfill.yml", "lidom_pregame.yml"):
+        text = (folder / name).read_text(encoding="utf-8")
+        assert "lidom_data_store.sh restore" in text
+        assert "git push" not in text and "git clone" not in text
+    assert "lidom_data_store.sh save" not in (folder / "lidom_pregame.yml").read_text("utf-8")
 
 
 def test_pregame_template_reads_as_sentences():

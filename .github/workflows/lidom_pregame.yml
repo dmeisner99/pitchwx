@@ -50,18 +50,8 @@ jobs:
       - name: Restore private data
         if: ${{ steps.storage.outputs.configured == 'true' }}
         env:
-          DATA_REPO: ${{ vars.PITCHWX_DATA_REPO }}
-          DATA_TOKEN: ${{ secrets.PITCHWX_DATA_TOKEN }}
-        run: |
-          set -euo pipefail
-          work="$(mktemp -d)"
-          git clone --depth 1 "https://x-access-token:${DATA_TOKEN}@github.com/${DATA_REPO}.git" "${work}"
-          mkdir -p "${PITCHWX_DATA_DIR}"
-          if [ -d "${work}/data_private" ]; then
-            cp -R "${work}/data_private/." "${PITCHWX_DATA_DIR}/"
-          else
-            echo "::warning::Private data repository has no data_private directory"
-          fi
+          DATA_URL: https://x-access-token:${{ secrets.PITCHWX_DATA_TOKEN }}@github.com/${{ vars.PITCHWX_DATA_REPO }}.git
+        run: scripts/lidom_data_store.sh restore
       - uses: actions/setup-python@v5
         if: ${{ steps.storage.outputs.configured == 'true' }}
         with:

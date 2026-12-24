@@ -145,6 +145,9 @@ options:
   (including `raw/`, so existing games are never refetched) before the backfill and
   pushes `<out>` back afterwards. If either is missing, the scheduled run prints a
   warning and stops before fetching anything.
+  LIDOM data lives on its own `lidom-data` branch there, as one commit replaced each night
+  (`scripts/lidom_data_store.sh`). The job never writes to that repo's main branch, so it
+  can be a repo that already holds other data.
 - **Private repository artifact:** a private repository also uploads `<out>` excluding
   `raw/` as a 30-day Actions artifact. Public repositories never upload an artifact.
 - Configure repository secrets `DEEPSEEK_API_KEY` and `ALERT_WEBHOOK_URL` (and optional
