@@ -1,0 +1,81 @@
+name: LIDOM pregame air report
+
+on:
+  workflow_dispatch:
+    inputs:
+      date:
+        description: "Local official date YYYY-MM-DD"
+        required: false
+        default: ""
+      all:
+        description: "Report every remaining game"
+        required: false
+        type: boolean
+        default: false
+      starters:
+        description: "Starters, e.g. Aguilas=Luis Pena; Licey=Albert Abreu"
+        required: false
+        default: ""
+  schedule:
+    - cron: "37 16-22 * 10-12,1-2 *"
+
+permissions:
+  contents: read
+
+jobs:
+  pregame:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: lidom-pregame
+      cancel-in-progress: false
+    env:
+      PITCHWX_DATA_DIR: ${{ github.workspace }}/data_private
+      ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
+      DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check private storage configuration
+        id: storage
+        env:
+          DATA_REPO: ${{ vars.PITCHWX_DATA_REPO }}
+          DATA_TOKEN: ${{ secrets.PITCHWX_DATA_TOKEN }}
+        run: |
+          if [ -n "${DATA_REPO}" ] && [ -n "${DATA_TOKEN}" ]; then
+            echo "configured=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "::warning::Private storage is not configured; stopping before any API calls."
+            echo "configured=false" >> "${GITHUB_OUTPUT}"
+          fi
+      - name: Restore private data
+        if: ${{ steps.storage.outputs.configured == 'true' }}
+        env:
+          DATA_URL: https://x-access-token:${{ secrets.PITCHWX_DATA_TOKEN }}@github.com/${{ vars.PITCHWX_DATA_REPO }}.git
+        run: scripts/lidom_data_store.sh restore
+      - uses: actions/setup-python@v5
+        if: ${{ steps.storage.outputs.configured == 'true' }}
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        if: ${{ steps.storage.outputs.configured == 'true' }}
+        run: pip install -e ".[live]"
+      - name: Run pregame report
+        if: ${{ steps.storage.outputs.configured == 'true' }}
+        env:
+          REQUESTED_DATE: ${{ inputs.date }}
+          REPORT_ALL: ${{ inputs.all }}
+          STARTERS: ${{ inputs.starters }}
+        run: |
+          set -euo pipefail
+          if [ -z "${REQUESTED_DATE}" ]; then
+            REQUESTED_DATE="$(TZ=America/Santo_Domingo date +%F)"
+          fi
+          args=(--date "${REQUESTED_DATE}" --data "${PITCHWX_DATA_DIR}")
+          if [ "${REPORT_ALL}" = "true" ]; then
+            args+=(--all)
+          fi
+          if [ -n "${STARTERS}" ]; then
+            args+=(--starters "${STARTERS}")
+          fi
+          python scripts/lidom_pregame.py "${args[@]}"

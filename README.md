@@ -145,6 +145,9 @@ options:
   (including `raw/`, so existing games are never refetched) before the backfill and
   pushes `<out>` back afterwards. If either is missing, the scheduled run prints a
   warning and stops before fetching anything.
+  LIDOM data lives on its own `lidom-data` branch there, as one commit replaced each night
+  (`scripts/lidom_data_store.sh`). The job never writes to that repo's main branch, so it
+  can be a repo that already holds other data.
 - **Private repository artifact:** a private repository also uploads `<out>` excluding
   `raw/` as a 30-day Actions artifact. Public repositories never upload an artifact.
 - Configure repository secrets `DEEPSEEK_API_KEY` and `ALERT_WEBHOOK_URL` (and optional
@@ -153,6 +156,32 @@ options:
 The backfill uses airport station elevation as a provisional fallback when
 `lidom_parks.csv` has no `elevation_ft` (warning once per park); fill in the park values
 before treating absolute air density as final.
+
+### Pregame air report
+
+The pregame workflow runs at minute 37, hours 16–22 UTC, during October–February
+(the `lidom_pregame.yml` schedule). It restores the private data snapshot, then
+anchors one report window to the most recent `hh:37` UTC slot so delayed runs do
+not send duplicate or missing game reports. Use `--all` for a manual report of every
+remaining game on a date.
+
+```bash
+export PITCHWX_DATA_DIR=~/pitchwx_data_private
+python scripts/lidom_backfill.py --season 2026
+python scripts/lidom_pregame.py --date 2026-12-27 --all --dry-run
+```
+
+The Stats API publishes no probable starters for LIDOM (none in 150 games this season).
+Type them in when they are announced, on the command line or in the workflow's
+`starters` box: `--starters "Aguilas=Luis Pena; Estrellas=Trevor Bauer"`. Without them
+the report gives the air, the wind and the expected change in movement for any pitcher.
+
+Set `ALERT_WEBHOOK_URL` to send each game's English and Spanish report to a private
+Discord- or Slack-compatible webhook. `DEEPSEEK_API_KEY` is optional: without it,
+the grounded deterministic template is used. `DEEPSEEK_MODEL` defaults to
+`deepseek-flash`. In GitHub Actions, report text and player names are never written
+to public logs; only slot counts, send counts, narration paths and warnings are
+logged. The workflow never pushes the private data repository.
 
 ## Data sources and terms
 

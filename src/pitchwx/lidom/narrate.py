@@ -147,6 +147,68 @@ def _fmt_number(value: Any) -> str:
     return str(value)
 
 
+_WIND_WORDS = {
+    "out_center": ("out to center field", "hacia el jardín central"),
+    "out_right": ("out to right field", "hacia el jardín derecho"),
+    "out_left": ("out to left field", "hacia el jardín izquierdo"),
+    "cross_right": ("across the field toward right", "cruzado hacia la derecha"),
+    "cross_left": ("across the field toward left", "cruzado hacia la izquierda"),
+    "in_left": ("in from left field", "desde el jardín izquierdo"),
+    "in_right": ("in from right field", "desde el jardín derecho"),
+    "in_center": ("in from center field", "desde el jardín central"),
+}
+_PITCH_ES = {
+    "Four-seam": "recta de cuatro costuras", "Sinker": "sinker", "Cutter": "cortada",
+    "Slider": "slider", "Sweeper": "sweeper", "Curveball": "curva",
+    "Changeup": "cambio", "Splitter": "splitter",
+}
+
+
+def wind_words(wind: dict[str, Any]) -> tuple[str, str]:
+    """English and Spanish wind sentence from the wind facts."""
+    speed = float(wind.get("speed_mph") or 0.0)
+    if speed < 1.0:
+        return "The wind is calm.", "No hay viento."
+    mph = _fmt_number(wind["speed_mph"])
+    out, cross = wind.get("out_mph"), wind.get("cross_mph")
+    if out is None or cross is None or (out == 0 and cross == 0):
+        return (f"Wind is about {mph} mph; its direction across the field is unknown.",
+                f"Viento de unos {mph} mph; no se conoce su dirección sobre el terreno.")
+    angle = math.degrees(math.atan2(float(cross), float(out)))  # + is toward right field
+    side = "right" if angle > 0 else "left"
+    size = abs(angle)
+    if size <= 22.5:
+        key = "out_center"
+    elif size <= 67.5:
+        key = f"out_{side}"
+    elif size <= 112.5:
+        key = f"cross_{side}"
+    elif size <= 157.5:
+        key = "in_left" if side == "right" else "in_right"
+    else:
+        key = "in_center"
+    en, es = _WIND_WORDS[key]
+    return f"Wind is about {mph} mph, blowing {en}.", f"Viento de unos {mph} mph {es}."
+
+
+def _starter_words(starter: dict[str, Any]) -> tuple[str, str]:
+    name = starter.get("probable_pitcher_name")
+    lines = starter.get("pitch_lines") or []
+    if not name:
+        return "", ""
+    if not lines:
+        return (f"{name}: not enough LIDOM pitches yet for an estimate.",
+                f"{name}: todavía no hay suficientes lanzamientos en LIDOM para estimar.")
+    en = ", ".join(
+        f"{p['pitch_type'].lower()} {_fmt_number(p['expected_movement_in'])} in "
+        f"(season {_fmt_number(p['baseline_movement_in'])})" for p in lines)
+    es = ", ".join(
+        f"{_PITCH_ES.get(p['pitch_type'], p['pitch_type'])} "
+        f"{_fmt_number(p['expected_movement_in'])} pulg. "
+        f"(temporada {_fmt_number(p['baseline_movement_in'])})" for p in lines)
+    return f"{name}, expected movement: {en}.", f"{name}, movimiento esperado: {es}."
+
+
 def template_narration(facts: dict[str, Any]) -> dict[str, str]:
     """Deterministic bilingual fallback using only supplied facts."""
     park = facts.get("park") or facts.get("venue") or "LIDOM park"
@@ -159,34 +221,51 @@ def template_narration(facts: dict[str, Any]) -> dict[str, str]:
     starters = facts.get("starters")
 
     en_parts = [f"Air report for {park}."]
-    es_parts = [f"Informe de aire para {park}."]
+    es_parts = [f"Informe del aire para {park}."]
     if local_time is not None:
-        en_parts.append(f"Game time is {local_time}.")
-        es_parts.append(f"Hora del juego: {local_time}.")
+        en_parts.append(f"First pitch is at {local_time}.")
+        es_parts.append(f"Primer lanzamiento: {local_time}.")
     if temp_f is not None:
         en_parts.append(f"Temperature is about {_fmt_number(temp_f)} F.")
         es_parts.append(f"La temperatura es de unos {_fmt_number(temp_f)} F.")
     if dair is not None:
-        en_parts.append(f"Air density is about {_fmt_number(dair)}% versus the park norm.")
-        es_parts.append(
-            f"La densidad del aire es de unos {_fmt_number(dair)}% frente a lo normal."
-        )
-    if wind:
-        if isinstance(wind, dict):
-            wind_text = ", ".join(f"{k}: {_fmt_number(v)}" for k, v in wind.items())
+        size = _fmt_number(abs(dair))
+        if dair == 0:
+            en_parts.append("The air is as dense as on a typical night at this park.")
+            es_parts.append("El aire tiene la densidad de una noche normal en este estadio.")
         else:
-            wind_text = str(wind)
-        en_parts.append(f"Wind: {wind_text}.")
-        es_parts.append(f"Viento: {wind_text}.")
-    if starters:
-        if isinstance(starters, dict):
-            starter_text = ", ".join(f"{k}: {v}" for k, v in starters.items())
-        elif isinstance(starters, (list, tuple)):
-            starter_text = ", ".join(str(s) for s in starters)
-        else:
-            starter_text = str(starters)
-        en_parts.append(f"Probable starters: {starter_text}.")
-        es_parts.append(f"Abridores probables: {starter_text}.")
+            en_word, es_word = (("denser", "más denso") if dair > 0
+                                else ("thinner", "menos denso"))
+            en_parts.append(
+                f"The air is about {size}% {en_word} than on a typical night at this park.")
+            es_parts.append(
+                f"El aire está un {size}% {es_word} que en una noche normal en este estadio.")
+        change = facts.get("movement_change_pct")
+        if change:
+            en_word, es_word = ("more", "más") if change > 0 else ("less", "menos")
+            pct = _fmt_number(abs(change))
+            en_parts.append(f"Expect pitches to move about {pct}% {en_word} than usual here.")
+            es_parts.append(
+                f"Los lanzamientos deberían moverse un {pct}% {es_word} de lo normal aquí.")
+    if isinstance(wind, dict):
+        en, es = wind_words(wind)
+        en_parts.append(en)
+        es_parts.append(es)
+    elif wind:
+        en_parts.append(f"Wind: {wind}.")
+        es_parts.append(f"Viento: {wind}.")
+    if isinstance(starters, (list, tuple)) and all(isinstance(s, dict) for s in starters):
+        for en, es in map(_starter_words, starters):
+            if en:
+                en_parts.append(en)
+                es_parts.append(es)
+        if starters and not any(s.get("probable_pitcher_name") for s in starters):
+            en_parts.append("Starters are not announced.")
+            es_parts.append("Los abridores no están anunciados.")
+    elif starters:
+        names = starters if isinstance(starters, str) else ", ".join(map(str, starters))
+        en_parts.append(f"Probable starters: {names}.")
+        es_parts.append(f"Abridores probables: {names}.")
     return {"en": " ".join(en_parts), "es": " ".join(es_parts)}
 
 
