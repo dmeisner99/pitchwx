@@ -63,7 +63,13 @@ def pitcher_baselines(
 def load_season_baselines(
     season: int, data_dir: str | Path, coef: float | None = None,
 ) -> pd.DataFrame:
-    """Load a season's pitches and game air, join, and build baselines."""
+    """Load a season's pitches and game air, join, and build baselines.
+
+    Air is measured against one league-wide density (the mean of the season's
+    game rows), so a pitcher moving between parks is adjusted for the parks'
+    different elevations as well as for the weather. That reference is returned
+    in ``attrs["ref_rho"]``.
+    """
     folder = Path(data_dir)
     pitches_path = folder / f"lidom_pitches_{season}.parquet"
     air_path = folder / f"lidom_game_air_{season}.parquet"
@@ -79,6 +85,12 @@ def load_season_baselines(
         air_df["air_segment"] = 0
     pitch_df["air_segment"] = pd.to_numeric(pitch_df["air_segment"], errors="coerce").fillna(0)
     air_df["air_segment"] = pd.to_numeric(air_df["air_segment"], errors="coerce").fillna(0)
+    ref_rho = None
+    if "rho" in air_df.columns:
+        rho = pd.to_numeric(air_df["rho"], errors="coerce")
+        if rho.notna().any():
+            ref_rho = float(rho.mean())
+            air_df["dair_pct"] = (rho / ref_rho - 1.0) * 100.0
     keep = ["game_pk", "air_segment"]
     if "dair_pct" in air_df.columns:
         keep.append("dair_pct")
@@ -87,7 +99,9 @@ def load_season_baselines(
         on=["game_pk", "air_segment"],
         how="left",
     )
-    return pitcher_baselines(joined, coef=coef)
+    baselines = pitcher_baselines(joined, coef=coef)
+    baselines.attrs["ref_rho"] = ref_rho
+    return baselines
 
 
 def expected_movement(

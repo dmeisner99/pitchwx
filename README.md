@@ -168,6 +168,11 @@ python scripts/lidom_backfill.py --season 2026
 python scripts/lidom_pregame.py --date 2026-12-27 --all --dry-run
 ```
 
+The Stats API publishes no probable starters for LIDOM (none in 150 games this season).
+Type them in when they are announced, on the command line or in the workflow's
+`starters` box: `--starters "Aguilas=Luis Pena; Estrellas=Trevor Bauer"`. Without them
+the report gives the air, the wind and the expected change in movement for any pitcher.
+
 Set `ALERT_WEBHOOK_URL` to send each game's English and Spanish report to a private
 Discord- or Slack-compatible webhook. `DEEPSEEK_API_KEY` is optional: without it,
 the grounded deterministic template is used. `DEEPSEEK_MODEL` defaults to

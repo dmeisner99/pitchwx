@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import sys
+import unicodedata
 from contextlib import suppress
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -28,6 +29,8 @@ PITCH_GROUPS = {
     "ST": "Sweeper", "SV": "Sweeper", "CU": "Curveball", "KC": "Curveball",
     "CS": "Curveball", "CH": "Changeup", "FS": "Splitter", "FO": "Splitter",
 }
+
+MAX_PITCH_LINES = 3  # a starter's most-used pitch types, to keep the message short
 
 FINISHED_STATUSES = {"Final", "Completed Early", "Postponed", "Cancelled", "Canceled"}
 
@@ -171,6 +174,45 @@ def pitch_type_name(raw: str) -> str:
     return PITCH_GROUPS.get(str(raw), str(raw))
 
 
+def _plain(text: Any) -> str:
+    """Lower-case text without accents, for matching typed names."""
+    decomposed = unicodedata.normalize("NFKD", str(text))
+    return "".join(c for c in decomposed if not unicodedata.combining(c)).lower().strip()
+
+
+def apply_starters(
+    schedule: pd.DataFrame, text: str | None, baselines: pd.DataFrame,
+) -> pd.DataFrame:
+    """Fill probable starters typed as "Aguilas=Luis Pena; Licey=Albert Abreu".
+
+    The Stats API lists no probable starters for LIDOM, so they are entered by hand.
+    """
+    if not (text or "").strip():
+        return schedule
+    out = schedule.copy()
+    for side in ("home", "away"):
+        for suffix in ("_probable_pitcher", "_probable_pitcher_id"):
+            column = f"{side}{suffix}"
+            out[column] = out[column].astype(object) if column in out else None
+    known = {} if baselines.empty else {
+        _plain(name): int(pid)
+        for pid, name in baselines[["pitcher_id", "pitcher_name"]].itertuples(index=False)
+    }
+    for entry in filter(None, (part.strip() for part in text.split(";"))):
+        team, sep, name = (part.strip() for part in entry.partition("="))
+        hits = 0
+        if sep and team and name:
+            for side in ("home", "away"):
+                mask = out[f"{side}_team"].map(_plain).str.contains(_plain(team), regex=False)
+                out.loc[mask, f"{side}_probable_pitcher"] = name
+                out.loc[mask, f"{side}_probable_pitcher_id"] = known.get(_plain(name))
+                hits += int(mask.sum())
+        if not hits:
+            raise SystemExit("Could not read --starters; use Team=Pitcher; Team=Pitcher "
+                             "with teams that play on this date")
+    return out
+
+
 def starter_facts(
     game: pd.Series,
     baselines: pd.DataFrame,
@@ -193,7 +235,8 @@ def starter_facts(
             "pitch_lines": [],
         }
         if pd.isna(pitcher_id):
-            item["status"] = "probable starter not announced"
+            item["status"] = ("probable starter not announced" if pd.isna(name)
+                              else "no LIDOM baseline yet")
             facts.append(item)
             continue
         pitcher_rows = baselines[
@@ -204,7 +247,9 @@ def starter_facts(
             facts.append(item)
             continue
         item["status"] = "baseline available"
-        for _, row in pitcher_rows.iterrows():
+        if "pitches" in pitcher_rows:
+            pitcher_rows = pitcher_rows.sort_values("pitches", ascending=False)
+        for _, row in pitcher_rows.head(MAX_PITCH_LINES).iterrows():
             baseline = float(row["baseline_movement_in"])
             if dair_pct is None:
                 expected = baseline
@@ -272,13 +317,15 @@ def build_report_facts(
         if norm_rho is not None and norm_rho != 0
         else None
     )
-    local_time = pd.Timestamp(game["start_utc"]).tz_convert(
-        "America/Santo_Domingo"
-    ).isoformat()
+    local = pd.Timestamp(game["start_utc"]).tz_convert("America/Santo_Domingo")
+    # Starters pitched at several parks, so compare tonight with the league-wide density.
+    ref_rho = baselines.attrs.get("ref_rho")
+    starter_dair = (live["rho"] / ref_rho - 1.0) * 100.0 if ref_rho else dair_pct
     facts: dict[str, Any] = {
         "park": park["park"],
         "venue_id": int(park["venue_id"]),
-        "local_time": local_time,
+        "local_date": local.date().isoformat(),
+        "local_time": local.strftime("%I:%M %p").lstrip("0"),
         "station": live["station"],
         "report_time_utc": live["report_time_utc"],
         "temp_f": live["temp_f"],
@@ -286,12 +333,13 @@ def build_report_facts(
         "altimeter_inhg": live["altimeter_inhg"],
         "rho": round(live["rho"], 3),
         "dair_pct": None if dair_pct is None else round(dair_pct, 1),
+        "movement_change_pct": None if dair_pct is None else round(coef * dair_pct, 1),
         "norm_games": norm_games,
         "thin_norm": thin_norm,
         "elevation_source": live["elevation_source"],
         "wind": build_wind(park, live),
         "coefficient_used": round(coef, 2),
-        "starters": starter_facts(game, baselines, dair_pct, coef),
+        "starters": starter_facts(game, baselines, starter_dair, coef),
     }
     if live["elevation_source"] == "park":
         facts["mlb_context"] = {
@@ -317,6 +365,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--data", default=config.data_dir())
     parser.add_argument("--season", type=int)
+    parser.add_argument("--starters", default="",
+                        help='Probable starters, e.g. "Aguilas=Luis Pena; Licey=Albert Abreu"')
     args = parser.parse_args(argv)
 
     day = date.fromisoformat(args.date)
@@ -346,6 +396,7 @@ def main(argv: list[str] | None = None) -> int:
             logger.warning("%s", exc)
         baselines = pd.DataFrame()
     coef = config.movement_coefficient()
+    selected = apply_starters(selected, args.starters, baselines)
 
     sent = 0
     narration_paths: set[str] = set()

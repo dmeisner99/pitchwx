@@ -12,6 +12,10 @@ on:
         required: false
         type: boolean
         default: false
+      starters:
+        description: "Starters, e.g. Aguilas=Luis Pena; Licey=Albert Abreu"
+        required: false
+        default: ""
   schedule:
     - cron: "37 16-22 * 10-12,1-2 *"
 
@@ -71,13 +75,17 @@ jobs:
         env:
           REQUESTED_DATE: ${{ inputs.date }}
           REPORT_ALL: ${{ inputs.all }}
+          STARTERS: ${{ inputs.starters }}
         run: |
           set -euo pipefail
           if [ -z "${REQUESTED_DATE}" ]; then
-            REQUESTED_DATE="$(date -u +%F)"
+            REQUESTED_DATE="$(TZ=America/Santo_Domingo date +%F)"
           fi
           args=(--date "${REQUESTED_DATE}" --data "${PITCHWX_DATA_DIR}")
           if [ "${REPORT_ALL}" = "true" ]; then
             args+=(--all)
+          fi
+          if [ -n "${STARTERS}" ]; then
+            args+=(--starters "${STARTERS}")
           fi
           python scripts/lidom_pregame.py "${args[@]}"

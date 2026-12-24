@@ -18,8 +18,9 @@ import lidom_movement as movement  # noqa: E402
 import lidom_pregame as pregame  # noqa: E402
 
 from pitchwx.lidom import (
-    expectation,  # noqa: E402
-    statsapi,  # noqa: E402
+    expectation,
+    narrate,
+    statsapi,
 )
 from pitchwx.weather.density import density_from_metar  # noqa: E402
 
@@ -674,3 +675,63 @@ def test_backfill_workflow_uses_one_commit_orphan_snapshot():
     assert "git checkout --orphan lidom-data-snapshot" in workflow
     assert "git rm -rf ." in workflow
     assert "git push --force origin" in workflow
+
+
+def test_pregame_template_reads_as_sentences():
+    facts = {
+        "park": "Synthetic Park", "local_time": "5:00 PM", "temp_f": 80.0,
+        "dair_pct": -1.7, "movement_change_pct": -1.7,
+        "wind": {"speed_mph": 6.9, "out_mph": -6.9, "cross_mph": 0.4},
+        "starters": [{"side": "home", "probable_pitcher_name": None, "pitch_lines": []}],
+    }
+    text = narrate.template_narration(facts)
+    for language in ("en", "es"):
+        assert "{" not in text[language] and "None" not in text[language]
+        assert narrate.check_grounding(text[language], facts)
+    assert "1.7% thinner" in text["en"] and "1.7% less" in text["en"]
+    assert "in from center field" in text["en"]
+    assert "Starters are not announced." in text["en"]
+
+
+@pytest.mark.parametrize("out, cross, words", [
+    (8.0, 0.0, "out to center"), (6.0, 6.0, "out to right"), (6.0, -6.0, "out to left"),
+    (0.5, 8.0, "toward right"), (-6.0, 6.0, "in from left"), (-6.0, -6.0, "in from right"),
+])
+def test_wind_words(out, cross, words):
+    wind = {"speed_mph": round(float(np.hypot(out, cross)), 1),
+            "out_mph": out, "cross_mph": cross}
+    assert words in narrate.wind_words(wind)[0]
+
+
+def test_starters_typed_by_hand_match_teams_and_names():
+    schedule = pd.DataFrame([{
+        "game_pk": 1, "home_team": "Estrellas Orientales", "away_team": "Águilas Cibaeñas",
+        "home_probable_pitcher": None, "home_probable_pitcher_id": None,
+        "away_probable_pitcher": None, "away_probable_pitcher_id": None,
+    }])
+    baselines = pd.DataFrame([{
+        "pitcher_id": 7, "pitcher_name": "Luis Peña", "pitch_type": "FF", "pitches": 40,
+        "baseline_movement_in": 15.0, "baseline_speed_mph": 95.0,
+    }])
+    out = pregame.apply_starters(schedule, "aguilas=Luis Pena; Estrellas=New Arm", baselines)
+    facts = pregame.starter_facts(out.iloc[0], baselines, 2.0, 1.0)
+    home, away = facts
+    assert away["pitch_lines"][0]["expected_movement_in"] == pytest.approx(15.3)
+    assert home["status"] == "no LIDOM baseline yet"
+    with pytest.raises(SystemExit):
+        pregame.apply_starters(schedule, "Licey=Somebody", baselines)
+
+
+def test_season_baselines_use_one_density_for_every_park(tmp_path):
+    # Same pitcher, same true movement, two parks whose air differs by 2%.
+    pd.DataFrame([{
+        "game_pk": g, "air_segment": 0, "pitcher_id": 1, "pitcher_name": "Synthetic",
+        "pitch_type": "FF", "movement_in": 15.0 * rho / 1.15, "start_speed": 94.0,
+    } for g, rho in ((1, 1.1385), (2, 1.1615)) for _ in range(20)]).to_parquet(
+        tmp_path / "lidom_pitches_2026.parquet")
+    pd.DataFrame({"game_pk": [1, 2], "air_segment": [0, 0], "rho": [1.1385, 1.1615],
+                  "dair_pct": [0.0, 0.0]}).to_parquet(
+        tmp_path / "lidom_game_air_2026.parquet")
+    base = expectation.load_season_baselines(2026, tmp_path, coef=1.0)
+    assert base.attrs["ref_rho"] == pytest.approx(1.15)
+    assert base.iloc[0]["baseline_movement_in"] == pytest.approx(15.0)
