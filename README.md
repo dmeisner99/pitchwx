@@ -183,6 +183,31 @@ the grounded deterministic template is used. `DEEPSEEK_MODEL` defaults to
 to public logs; only slot counts, send counts, narration paths and warnings are
 logged. The workflow never pushes the private data repository.
 
+### Bullpen budget screen
+
+`dashboard/bullpen.html` shows which relievers each LIDOM team can lean on for a given
+game day: pitches thrown in each of the last five days, an availability label, and whether
+one normal outing from every rested reliever covers the games coming up. Starters are
+listed with their rest, because the Stats API publishes no probable starters for LIDOM.
+
+It is one file with no build step and needs no keys or stored data. The viewer's browser
+asks the MLB Stats API for the schedule, rosters and pitcher game logs (about 13 small
+requests for a two-game day). Open the file in a browser, or add `?date=2026-12-27`.
+
+The labels follow how LIDOM managers used regular relievers in 150 regular-season games
+through December 22, 2026 (4,385 cases where a reliever who had pitched in the past two
+weeks was on the game roster):
+
+| Label | Rule | Used that day |
+| --- | --- | --- |
+| Rested | everyone else | 38% (1,227 of 3,249) |
+| Worked yesterday | 20 pitches or fewer yesterday | 25% (190 of 769) |
+| Likely down | pitched two days in a row, 21+ yesterday, or 26+ two days ago | 7% (25 of 367) |
+
+These describe usage, not health: warm-ups, travel and soreness are not in the data.
+MLB files the pitches of a resumed suspended game under the original date, so the page
+warns when one was finished in the last five days.
+
 ## Data sources and terms
 
 This repository contains **code only**. Do not commit downloaded game data or secrets.
