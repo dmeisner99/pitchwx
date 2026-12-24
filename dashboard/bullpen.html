@@ -1,0 +1,476 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LIDOM bullpen budget</title>
+<!--
+  Single file, no build step. The page asks the MLB Stats API for schedules, rosters and
+  pitcher game logs from the viewer's own browser; no game data is stored in this repository.
+  MLB's terms allow individual, non-commercial, non-bulk use:
+  http://gdx.mlb.com/components/copyright.txt
+-->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..100,400..700&display=swap">
+<style>
+:root {
+  --ground: #e8edf3; --board: #ffffff; --ink: #14233b; --soft: #4d5c74; --line: #c9d3df;
+  --rested: #1a7347; --worked: #9a5b00; --down: #b02a20;
+  --load0: #eef2f7; --load1: #cfdff3; --load2: #8fb4e0; --load3: #3a74b8; --load4: #143f78;
+  --onload: #ffffff;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ground: #101b2d; --board: #18263c; --ink: #eaf0f8; --soft: #a9b7cb; --line: #32445f;
+    --rested: #5cc48d; --worked: #e3a548; --down: #f08a7f;
+    --load0: #22324b; --load1: #2c4a73; --load2: #3f6ca8; --load3: #7fabdf; --load4: #c5dcf6;
+    --onload: #101b2d;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--ground); color: var(--ink);
+  font: 400 16px/1.45 Archivo, "Helvetica Neue", Arial, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+main { max-width: 46rem; margin: 0 auto; padding: 1rem 1rem 3rem; }
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: 3px solid var(--load3); outline-offset: 2px; }
+.top { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; }
+h1 { font-size: 1.75rem; line-height: 1.1; font-stretch: 80%; font-weight: 700; margin: 0; }
+.plain { background: none; border: 0; padding: .6rem .25rem; text-decoration: underline;
+  text-underline-offset: 3px; }
+.lede { color: var(--soft); margin: .25rem 0 1rem; max-width: 34rem; }
+.day { display: flex; align-items: center; gap: .5rem; margin-bottom: .75rem; }
+.day h2 { font-size: 1.125rem; margin: 0; flex: 1; font-weight: 600; }
+.step { width: 44px; height: 44px; border: 1px solid var(--line); background: var(--board);
+  border-radius: 4px; font-size: 1.25rem; line-height: 1; }
+.step:disabled { opacity: .35; cursor: default; }
+.note { border-left: 4px solid var(--load3); padding: .5rem .75rem; background: var(--board);
+  margin: 0 0 .75rem; font-size: .9375rem; }
+.game { margin: 0 0 .75rem; }
+.game p { margin: 0 0 .25rem; font-size: .9375rem; color: var(--soft); }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; background: var(--line);
+  border: 1px solid var(--line); }
+.team { background: var(--board); border: 0; border-top: 5px solid var(--team); text-align: left;
+  padding: .625rem .75rem .75rem; min-height: 44px; }
+.team[aria-pressed="true"] { background: var(--ink); color: var(--board); }
+.team b { display: block; font-size: 1.125rem; font-stretch: 85%; }
+.team span { display: block; font-size: .875rem; }
+.pen { background: var(--board); border-top: 5px solid var(--team); margin-top: 1.25rem;
+  padding: 1rem .875rem 1.25rem; }
+.pen > h2 { margin: 0 0 .75rem; font-size: 1.5rem; font-stretch: 80%; line-height: 1.15; }
+.tank { position: relative; height: 26px; background: var(--load0); margin: 1.75rem 0 .625rem; }
+.tank i { position: absolute; inset: 0 auto 0 0; background: var(--rested); }
+.tank em { position: absolute; top: -6px; bottom: -4px; width: 2px; margin-left: -2px;
+  background: var(--ink); }
+.tank em span { position: absolute; bottom: 100%; right: 0; font-style: normal;
+  font-size: .8125rem; white-space: nowrap; }
+.say { margin: 0 0 .375rem; }
+h3 { font-size: 1.0625rem; margin: 1.5rem 0 0; display: flex; align-items: center; gap: .5rem; }
+h3 svg { flex: none; }
+.why { margin: .125rem 0 .5rem; color: var(--soft); font-size: .875rem; }
+table { width: 100%; border-collapse: collapse; }
+th { font-weight: 400; font-size: .75rem; color: var(--soft); padding: 0 0 .25rem; line-height: 1.15; }
+th:first-child, td:first-child { text-align: left; }
+td { border-top: 1px solid var(--line); padding: .4rem 0; vertical-align: middle; }
+td.d, th.d { width: 33px; text-align: center; padding-left: 2px; }
+td.d span { display: block; height: 30px; line-height: 30px; font-size: .875rem; font-weight: 600; }
+.l0 { background: var(--load0); } .l1 { background: var(--load1); } .l2 { background: var(--load2); }
+.l3 { background: var(--load3); color: var(--onload); }
+.l4 { background: var(--load4); color: var(--onload); }
+.who { font-weight: 600; font-stretch: 88%; line-height: 1.2; }
+.sub { display: block; font-size: .8125rem; color: var(--soft); font-weight: 400; font-stretch: 85%; }
+td.r, th.r { text-align: right; white-space: nowrap; padding-left: .5rem; }
+details { margin-top: 1.5rem; }
+details.more { margin-top: 0; border-top: 1px solid var(--line); }
+details.more th { padding-top: .25rem; }
+summary { cursor: pointer; padding: .5rem 0; font-weight: 600; }
+.foot { margin-top: 1.5rem; color: var(--soft); font-size: .875rem; }
+.foot p { margin: 0 0 .5rem; }
+.foot a { color: inherit; }
+@media (min-width: 40rem) {
+  main { padding-top: 2rem; } h1 { font-size: 2.25rem; }
+  .pen { padding: 1.25rem 1.5rem 1.5rem; } td.d, th.d { width: 46px; }
+}
+</style>
+</head>
+<body>
+<main id="app" aria-live="polite"></main>
+
+<script id="core">
+/* Pure functions, tested in tests/test_bullpen_dashboard.py with Node. */
+const RULES = {
+  // Relievers with 5+ LIDOM outings, listed for the game, who had pitched in the past 14 days:
+  // 150 regular-season games through 2026-12-22. "used" of "listed" is how often a manager
+  // used a reliever in that spot.
+  workedMax: 20,       // 21+ pitches yesterday: likely down
+  twoDaysMax: 25,      // 26+ pitches two days ago: likely down
+  idleDays: 14,
+  used: { rested: [1227, 3249], worked: [190, 769], down: [25, 367] },
+  leagueOuting: 14,    // median relief outing, pitches
+  leagueNeed: 90,      // median relief pitches per team game
+};
+const LEAGUE = 131;
+const LIST = 10; // rows shown before "Show more"
+
+function addDays(iso, n) {
+  const d = new Date(iso + "T12:00:00Z");
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+function daysBetween(a, b) {
+  return Math.round((Date.parse(b + "T12:00:00Z") - Date.parse(a + "T12:00:00Z")) / 864e5);
+}
+function median(xs) {
+  if (!xs.length) return null;
+  const s = [...xs].sort((a, b) => a - b), m = s.length >> 1;
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+}
+/* Flatten one person from the people endpoint into game rows, one per game. */
+function gameRows(person) {
+  const rows = new Map();
+  for (const block of person.stats || []) {
+    for (const sp of block.splits || []) {
+      const s = sp.stat || {}, pk = sp.game && sp.game.gamePk;
+      rows.set(pk, {
+        pk, date: sp.date, team: sp.team && sp.team.id, league: sp.league && sp.league.id,
+        pitches: s.numberOfPitches || 0, start: (s.gamesStarted || 0) > 0,
+        saves: s.saves || 0, holds: s.holds || 0,
+      });
+    }
+  }
+  return [...rows.values()].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+}
+/* Availability from pitches thrown one and two days ago. */
+function statusFor(yesterday, twoDaysAgo, pitchedYesterday, pitchedTwoDaysAgo) {
+  const y = pitchedYesterday ?? yesterday > 0, t = pitchedTwoDaysAgo ?? twoDaysAgo > 0;
+  if ((y && t) || yesterday > RULES.workedMax) return "down";
+  if (!y && twoDaysAgo > RULES.twoDaysMax) return "down";
+  return y ? "worked" : "rested";
+}
+/* Everything the screen needs about one pitcher before games on `date`. */
+function armFacts(person, date, joined) {
+  const rows = gameRows(person).filter((r) => r.date < date);
+  const on = (n) => rows.filter((r) => r.date === addDays(date, -n));
+  const week = [5, 4, 3, 2, 1].map((n) => {
+    const g = on(n);
+    return g.length ? g.reduce((a, r) => a + r.pitches, 0) : null;
+  });
+  const last = rows[rows.length - 1] || null;
+  const recent = rows.slice(-4);
+  const starter = recent.length > 0 && recent.filter((r) => r.start).length * 2 >= recent.length;
+  const relief = rows.filter((r) => !r.start && r.league === LEAGUE);
+  const enough = relief.length >= 3;
+  return {
+    id: person.id, name: person.fullName, hand: (person.pitchHand || {}).code || "",
+    joined: joined || null, week, last, starter,
+    restDays: last ? daysBetween(last.date, date) - 1 : null,
+    status: statusFor(week[4] || 0, week[3] || 0, week[4] !== null, week[3] !== null),
+    usual: enough ? median(relief.map((r) => r.pitches)) : null,
+    outings: relief.length,
+    saves: relief.reduce((a, r) => a + r.saves, 0),
+    holds: relief.reduce((a, r) => a + r.holds, 0),
+    idle: !joined && (!last || daysBetween(last.date, date) > RULES.idleDays),
+  };
+}
+/* Median relief pitches per game for one team, from its own pitchers' logs. */
+function usualNeed(people, teamId, date) {
+  const byGame = new Map();
+  for (const p of people) {
+    for (const r of gameRows(p)) {
+      if (r.team === teamId && r.date < date && !r.start) {
+        byGame.set(r.pk, (byGame.get(r.pk) || 0) + r.pitches);
+      }
+    }
+  }
+  return byGame.size >= 10 ? median([...byGame.values()]) : RULES.leagueNeed;
+}
+/* How many days in a row a team plays, starting on `date`. */
+function runLength(gameDates, date) {
+  let n = 0;
+  while (gameDates.has(addDays(date, n))) n += 1;
+  return n;
+}
+function teamBudget(arms, need, run) {
+  const pen = arms.filter((a) => !a.starter && !a.idle);
+  const pick = (s) => pen.filter((a) => a.status === s)
+    .sort((a, b) => b.saves + b.holds - a.saves - a.holds || a.name.localeCompare(b.name));
+  const rested = pick("rested");
+  return {
+    rested, worked: pick("worked"), down: pick("down"),
+    starters: arms.filter((a) => a.starter && !a.idle).sort((a, b) => b.restDays - a.restDays),
+    idle: arms.filter((a) => a.idle),
+    restedPitches: Math.round(rested.reduce((s, a) => s + (a.usual ?? RULES.leagueOuting), 0)),
+    need: Math.round(need), run, runNeed: Math.round(need * run),
+  };
+}
+</script>
+
+<script>
+const API = "https://statsapi.mlb.com/api/v1/";
+const TEAMS = {
+  667: { name: "Águilas Cibaeñas", short: "Águilas", color: "#e2a900" },
+  668: { name: "Toros del Este", short: "Toros", color: "#d9661f" },
+  669: { name: "Estrellas Orientales", short: "Estrellas", color: "#1c8a4d" },
+  670: { name: "Gigantes del Cibao", short: "Gigantes", color: "#7a3f2a" },
+  671: { name: "Leones del Escogido", short: "Escogido", color: "#c8202f" },
+  672: { name: "Tigres del Licey", short: "Licey", color: "#1f5fbf" },
+};
+/* Pitchers taken in the Dec 23, 2026 reinforcement draft. MLB's rosters still listed them with
+   Toros and Gigantes on Dec 24. Delete this list once the API shows the new teams.
+   Sources: diariolibre.com and bajotecho.digital, 2026-12-23. */
+const JOINED = [
+  [669, 685377], [669, 666007], [669, 594029],
+  [672, 570488], [672, 666768], [672, 665734], [672, 673111],
+  [671, 672710], [671, 681808, "2027-01-02"], [671, 680983], [671, 594056], [671, 666802],
+  [667, 503449], [667, 672442], [667, 682274], [667, 650654], [667, 692983],
+].map(([team, id, from]) => ({ team, id, from: from || null, date: "2026-12-23" }));
+
+const TEXT = {
+  en: {
+    title: "Bullpen budget", other: "Español", locale: "en-US",
+    lede: "Who each LIDOM bullpen can lean on, from the last five days of pitch counts.",
+    prev: "Earlier game day", next: "Later game day", at: "at",
+    loading: "Loading pitch counts from MLB…", noGames: "No LIDOM games found around this date.",
+    failed: "Couldn't reach MLB's stats service. Check your connection, then reload the page.",
+    saved: (t) => `Saved copy from ${t}. Open the page in a browser for live counts.`,
+    unplayed: (d) => `Games on ${d} haven't been played yet, so this assumes nobody pitches in them.`,
+    suspended: "A suspended game was finished in the last five days. MLB files those pitches under the original date, so some counts here may be too low.",
+    tile: (r, w, d) => [`${r} rested`, `${w} worked yesterday`, `${d} likely down`],
+    tank: (p) => `One normal outing from every rested reliever is about ${p} pitches.`,
+    game: (n) => `game ${n}`,
+    run: (n, p, each) => n > 1
+      ? `The next ${n} days bring ${n} games. At this bullpen's usual ${each} pitches a game, that takes about ${p}.`
+      : `This bullpen usually throws ${each} a game, and there's no game the next day.`,
+    spare: (d) => d >= 0 ? `That leaves about ${d} to spare.` : `That's about ${-d} short, so some arms will have to go twice.`,
+    rested: "Rested", worked: "Worked yesterday", down: "Likely down",
+    why: {
+      rested: (p) => `Managers used a reliever in this spot ${p}% of the time this season.`,
+      worked: (p) => `20 pitches or fewer yesterday. Used again ${p}% of the time.`,
+      down: (p) => `Pitched two days in a row, threw 21 or more yesterday, or 26 or more two days ago. Used only ${p}% of the time.`,
+    },
+    allRested: "Nobody pitched yesterday or carries a heavy load, so every reliever is rested.", pitcher: "Pitcher", usual: (n) => `usually ${n}`,
+    few: "under 3 relief outings", sv: (n) => `${n} SV`, hld: (n) => `${n} HLD`,
+    joined: "new from the Dec 23 draft", more: (n) => `Show ${n} more`,
+    starters: "Starters",
+    startersWhy: "MLB lists no probable starters for LIDOM, so this shows each starter's rest.",
+    lastOut: "Last outing", rest: "Rest", days: (n) => `${n} day${n === 1 ? "" : "s"}`,
+    pit: (n) => `${n} pitches`, idle: (n) => `${n} not used in two weeks`,
+    foot1: "Counts pitches thrown in games. Bullpen warm-ups, travel and soreness don't show up here, so treat this as a starting point, not a medical call.",
+    foot2: "The percentages come from 150 LIDOM games through December 22, 2026: 4,385 cases where a regular reliever was on the game roster.",
+    foot3: "Data: MLB Stats API, loaded by your browser.",
+  },
+  es: {
+    title: "Presupuesto del bullpen", other: "English", locale: "es-DO",
+    lede: "Con quién puede contar cada bullpen de LIDOM, según los lanzamientos de los últimos cinco días.",
+    prev: "Día de juego anterior", next: "Día de juego siguiente", at: "en casa de",
+    loading: "Cargando lanzamientos desde MLB…", noGames: "No hay juegos de LIDOM cerca de esta fecha.",
+    failed: "No se pudo conectar con las estadísticas de MLB. Revise su conexión y recargue la página.",
+    saved: (t) => `Esta es una copia guardada (${t}). Abra la página en un navegador para ver datos en vivo.`,
+    unplayed: (d) => `Los juegos del ${d} no se han jugado; esto supone que nadie lanza en ellos.`,
+    suspended: "Un juego suspendido terminó en los últimos cinco días. MLB registra esos lanzamientos con la fecha original, así que algunos conteos pueden ser bajos.",
+    tile: (r, w, d) => [`${r} descansados`, `${w} lanzaron ayer`, `${d} casi descartados`],
+    tank: (p) => `Una salida normal de cada relevista descansado son unos ${p} lanzamientos.`,
+    game: (n) => `juego ${n}`,
+    run: (n, p, each) => n > 1
+      ? `Vienen ${n} juegos en ${n} días. A los ${each} lanzamientos por juego que suele tirar este bullpen, harán falta unos ${p}.`
+      : `Este bullpen suele tirar ${each} por juego, y no hay juego al día siguiente.`,
+    spare: (d) => d >= 0 ? `Sobran unos ${d}.` : `Faltan unos ${-d}, así que algunos tendrán que lanzar dos veces.`,
+    rested: "Descansados", worked: "Lanzaron ayer", down: "Casi descartados",
+    why: {
+      rested: (p) => `Los mánagers usaron a un relevista en esta situación el ${p}% de las veces esta temporada.`,
+      worked: (p) => `20 lanzamientos o menos ayer. Volvieron a lanzar el ${p}% de las veces.`,
+      down: (p) => `Lanzaron dos días seguidos, 21 o más ayer, o 26 o más hace dos días. Usados solo el ${p}% de las veces.`,
+    },
+    allRested: "Nadie lanzó ayer ni viene muy cargado; todos los relevistas están descansados.", pitcher: "Lanzador", usual: (n) => `suele tirar ${n}`,
+    few: "menos de 3 relevos", sv: (n) => `${n} SV`, hld: (n) => `${n} HLD`,
+    joined: "nuevo, draft del 23 de dic.", more: (n) => `Ver ${n} más`,
+    starters: "Abridores",
+    startersWhy: "MLB no publica abridores probables de LIDOM; aquí se ve el descanso de cada uno.",
+    lastOut: "Última salida", rest: "Descanso", days: (n) => `${n} día${n === 1 ? "" : "s"}`,
+    pit: (n) => `${n} lanz.`, idle: (n) => `${n} sin lanzar en dos semanas`,
+    foot1: "Cuenta los lanzamientos en juegos. El calentamiento, los viajes y las molestias no aparecen aquí; es un punto de partida, no un criterio médico.",
+    foot2: "Los porcentajes salen de 150 juegos de LIDOM hasta el 22 de diciembre de 2026: 4,385 casos con un relevista habitual en el roster del juego.",
+    foot3: "Datos: MLB Stats API, cargados por su navegador.",
+  },
+};
+
+const app = document.getElementById("app");
+const state = { lang: "en", date: null, team: null, games: [], pens: {}, status: "loading", saved: false };
+try { state.lang = localStorage.getItem("lang") || (navigator.language.startsWith("es") ? "es" : "en"); } catch { /* storage off */ }
+const T = () => TEXT[state.lang];
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const dayText = (iso, opts) => new Date(iso + "T12:00:00Z").toLocaleDateString(T().locale, { timeZone: "UTC", ...opts });
+const longDay = (iso) => { const s = dayText(iso, { weekday: "long", month: "long", day: "numeric" }); return s[0].toUpperCase() + s.slice(1); };
+const shortDay = (iso) => dayText(iso, { month: "short", day: "numeric" });
+const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Santo_Domingo" });
+const seasonOf = (iso) => Number(iso.slice(0, 4)) - (Number(iso.slice(5, 7)) < 7 ? 1 : 0);
+
+async function get(path) {
+  try {
+    const r = await fetch(API + path);
+    if (!r.ok) throw new Error(r.status);
+    return await r.json();
+  } catch (err) {
+    const snap = window.PITCHWX_SNAPSHOT;
+    if (snap && snap.data[path]) { state.saved = true; return snap.data[path]; }
+    throw err;
+  }
+}
+async function loadSchedule(anchor) {
+  const q = `schedule?sportId=17&leagueId=${LEAGUE}&startDate=${addDays(anchor, -10)}&endDate=${addDays(anchor, 24)}` +
+    "&hydrate=venue&fields=dates,date,games,gamePk,gameDate,gameType,status,detailedState,resumedFromDate,teams,home,away,team,id,name,venue";
+  const j = await get(q);
+  return (j.dates || []).flatMap((d) => d.games.map((g) => ({
+    date: d.date, pk: g.gamePk, start: g.gameDate, state: g.status.detailedState,
+    resumed: Boolean(g.resumedFromDate), home: g.teams.home.team.id, away: g.teams.away.team.id,
+    venue: g.venue ? g.venue.name : "",
+  }))).filter((g) => TEAMS[g.home] && TEAMS[g.away] && !/Postponed|Cancel/.test(g.state));
+}
+async function loadPen(team, season) {
+  const f = "&fields=roster,person,id,position,type";
+  const [active, full] = await Promise.all(["active", "fullSeason"].map((t) =>
+    get(`teams/${team}/roster?rosterType=${t}&season=${season}${f}`)));
+  const ids = (j) => (j.roster || []).filter((x) => x.position.type === "Pitcher").map((x) => x.person.id);
+  const now = new Set(ids(active));
+  const joined = new Map(JOINED.filter((x) => x.team === team).map((x) => [x.id, x]));
+  const all = [...new Set([...now, ...ids(full), ...joined.keys()])].sort((a, b) => a - b);
+  // gameType matters: without it the API returns regular-season games only.
+  const j = await get(`people?personIds=${all.join(",")}&hydrate=stats(group=[pitching],type=[gameLog],season=${season},sportId=17,gameType=[R,L,W])` +
+    "&fields=people,id,fullName,pitchHand,code,stats,splits,date,team,league,game,gamePk,stat,numberOfPitches,gamesStarted,saves,holds");
+  return { people: j.people || [], now, joined };
+}
+function budgetFor(team, date) {
+  const pen = state.pens[team];
+  if (!pen) return null;
+  const mine = pen.people.filter((p) => pen.now.has(p.id) || (pen.joined.has(p.id) && pen.joined.get(p.id).date <= date));
+  const arms = mine.map((p) => {
+    const j = pen.joined.get(p.id);
+    return armFacts(p, date, j && j.date <= date ? j : null);
+  }).filter((a) => !(a.joined && a.joined.from > date));
+  const dates = new Set(state.games.filter((g) => g.home === team || g.away === team).map((g) => g.date));
+  return { ...teamBudget(arms, usualNeed(pen.people, team, date), runLength(dates, date)) };
+}
+
+const MARK = {
+  rested: '<svg width="14" height="14" aria-hidden="true"><circle cx="7" cy="7" r="6.5" fill="var(--rested)"/></svg>',
+  worked: '<svg width="14" height="14" aria-hidden="true"><path d="M7 .5 13.7 13.5H.3z" fill="var(--worked)"/></svg>',
+  down: '<svg width="14" height="14" aria-hidden="true"><rect x="1" y="1" width="12" height="12" fill="var(--down)"/></svg>',
+};
+const loadClass = (n) => (n === null ? "l0" : n <= 10 ? "l1" : n <= 20 ? "l2" : n <= 25 ? "l3" : "l4");
+
+function subline(a) {
+  const t = T(), out = a.hand ? [a.hand + "HP"] : [];
+  out.push(a.usual === null ? t.few : t.usual(Math.round(a.usual)));
+  if (a.saves) out.push(t.sv(a.saves));
+  if (a.holds) out.push(t.hld(a.holds));
+  return out.join(", ");
+}
+function armTable(arms, date) {
+  const heads = [5, 4, 3, 2, 1].map((n) => {
+    const d = addDays(date, -n);
+    return `<th class="d" scope="col">${dayText(d, { weekday: "short" }).replace(".", "")}<br>${Number(d.slice(8))}</th>`;
+  }).join("");
+  return `<table><thead><tr><th scope="col">${T().pitcher}</th>${heads}</tr></thead><tbody>` + arms.map((a) =>
+    `<tr><td><span class="who">${esc(a.name)}</span><span class="sub">${esc(subline(a))}</span>${a.joined ? `<span class="sub">${T().joined}</span>` : ""}</td>` +
+    a.week.map((n) => `<td class="d"><span class="${loadClass(n)}">${n === null ? "" : n}</span></td>`).join("") + "</tr>").join("") + "</tbody></table>";
+}
+function starterTable(arms) {
+  const t = T();
+  return `<table><thead><tr><th scope="col">${t.pitcher}</th><th class="r" scope="col">${t.lastOut}</th><th class="r" scope="col">${t.rest}</th></tr></thead><tbody>` +
+    arms.map((a) => `<tr><td><span class="who">${esc(a.name)}${a.hand ? `, ${a.hand}HP` : ""}</span>${a.joined ? `<span class="sub">${t.joined}</span>` : ""}</td>` +
+      `<td class="r">${a.last ? `${shortDay(a.last.date)}<span class="sub">${t.pit(a.last.pitches)}</span>` : ""}</td><td class="r">${a.last ? t.days(a.restDays) : ""}</td></tr>`).join("") + "</tbody></table>";
+}
+function penView(team, date) {
+  const t = T(), b = budgetFor(team, date);
+  if (!b) return "";
+  const top = Math.max(b.restedPitches, b.runNeed) || 1;
+  const ticks = Array.from({ length: b.run }, (_, k) =>
+    `<em style="left:${(b.need * (k + 1) / top) * 100}%"><span>${k ? k + 1 : t.game(1)}</span></em>`).join("");
+  const group = (k) => {
+    const [u, n] = RULES.used[k];
+    if (!b[k].length) return "";
+    const rest = b[k].slice(LIST), first = b[k].slice(0, rest.length > 2 ? LIST : undefined);
+    return `<h3>${MARK[k]}${t[k]} (${b[k].length})</h3><p class="why">${t.why[k](Math.round((u / n) * 100))}</p>` +
+      armTable(first, date) +
+      (rest.length > 2 ? `<details class="more"><summary>${t.more(rest.length)}</summary>${armTable(rest, date)}</details>` : "");
+  };
+  return `<section class="pen" style="--team:${TEAMS[team].color}"><h2>${TEAMS[team].name}</h2>
+    <div class="tank" aria-hidden="true"><i style="width:${(b.restedPitches / top) * 100}%"></i>${ticks}</div>
+    <p class="say">${t.tank(b.restedPitches)} ${t.run(b.run, b.runNeed, b.need)} ${b.run > 1 ? t.spare(b.restedPitches - b.runNeed) : ""}</p>
+    ${b.worked.length + b.down.length ? "" : `<p class="say">${t.allRested}</p>`}
+    ${group("down")}${group("worked")}${group("rested")}
+    ${b.starters.length ? `<h3>${t.starters} (${b.starters.length})</h3><p class="why">${t.startersWhy}</p>${starterTable(b.starters)}` : ""}
+    ${b.idle.length ? `<details><summary>${t.idle(b.idle.length)}</summary><p class="say">${b.idle.map((a) => esc(a.name)).sort().join(", ")}</p></details>` : ""}
+  </section>`;
+}
+function render() {
+  const t = T();
+  document.documentElement.lang = state.lang;
+  document.title = "LIDOM: " + t.title.toLowerCase();
+  let h = `<div class="top"><h1>${t.title}</h1><button class="plain" data-lang>${t.other}</button></div><p class="lede">${t.lede}</p>`;
+  if (state.status !== "ready") {
+    app.innerHTML = h + `<p class="note">${t[state.status]}</p>`;
+    return;
+  }
+  const days = [...new Set(state.games.map((g) => g.date))].sort(), i = days.indexOf(state.date);
+  h += `<div class="day"><button class="step" data-go="${days[i - 1] || ""}" aria-label="${t.prev}" ${i > 0 ? "" : "disabled"}>‹</button><h2>${longDay(state.date)}</h2>` +
+    `<button class="step" data-go="${days[i + 1] || ""}" aria-label="${t.next}" ${i < days.length - 1 ? "" : "disabled"}>›</button></div>`;
+  if (state.saved) h += `<p class="note">${t.saved(new Date(window.PITCHWX_SNAPSHOT.time).toLocaleString(t.locale, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }))}</p>`;
+  const window5 = state.games.filter((g) => g.date < state.date && g.date >= addDays(state.date, -5));
+  const open = [...new Set(window5.filter((g) => !/Final|Completed/.test(g.state)).map((g) => g.date))];
+  if (open.length) h += `<p class="note">${t.unplayed(open.map(shortDay).join(", "))}</p>`;
+  if (window5.some((g) => g.resumed)) h += `<p class="note">${t.suspended}</p>`;
+  for (const g of state.games.filter((x) => x.date === state.date)) {
+    const time = new Date(g.start).toLocaleTimeString(t.locale, { timeZone: "America/Santo_Domingo", hour: "numeric", minute: "2-digit" });
+    const tile = (id) => {
+      const b = budgetFor(id, state.date);
+      const lines = b ? t.tile(b.rested.length, b.worked.length, b.down.length) : [];
+      return `<button class="team" data-team="${id}" aria-pressed="${state.team === id}" style="--team:${TEAMS[id].color}"><b>${TEAMS[id].short}</b>${lines.map((x) => `<span>${x}</span>`).join("")}</button>`;
+    };
+    h += `<div class="game"><p>${TEAMS[g.away].short} ${t.at} ${TEAMS[g.home].short}, ${time}, ${esc(g.venue)}</p><div class="pair">${tile(g.away)}${tile(g.home)}</div></div>`;
+  }
+  h += penView(state.team, state.date) + `<div class="foot"><p>${t.foot1}</p><p>${t.foot2}</p><p>${t.foot3}</p></div>`;
+  app.innerHTML = h;
+}
+async function show(date) {
+  state.date = date;
+  const teams = [...new Set(state.games.filter((g) => g.date === date).flatMap((g) => [g.away, g.home]))];
+  if (!teams.includes(state.team)) state.team = teams[0];
+  for (const id of teams) if (!state.pens[id]) state.pens[id] = await loadPen(id, seasonOf(date));
+  state.status = "ready";
+  render();
+}
+app.addEventListener("click", (ev) => {
+  const b = ev.target.closest("button");
+  if (!b) return;
+  if ("lang" in b.dataset) {
+    state.lang = state.lang === "en" ? "es" : "en";
+    try { localStorage.setItem("lang", state.lang); } catch { /* storage off */ }
+    render();
+  } else if (b.dataset.team) { state.team = Number(b.dataset.team); render();
+  } else if (b.dataset.go) { show(b.dataset.go).catch(fail); }
+});
+function fail(err) { console.error(err); state.status = "failed"; render(); }
+async function start() {
+  render();
+  const asked = new URLSearchParams(location.search).get("date");
+  let anchor = /^\d{4}-\d\d-\d\d$/.test(asked || "") ? asked : today();
+  try { state.games = await loadSchedule(anchor); } catch (err) {
+    if (!window.PITCHWX_SNAPSHOT) throw err;
+    anchor = window.PITCHWX_SNAPSHOT.anchor;
+    state.games = await loadSchedule(anchor);
+  }
+  const days = [...new Set(state.games.map((g) => g.date))].sort();
+  const pick = days.find((d) => d >= anchor) || days[days.length - 1];
+  if (!pick) { state.status = "noGames"; render(); return; }
+  await show(pick);
+}
+if (typeof window !== "undefined" && !window.PITCHWX_TEST) start().catch(fail);
+</script>
+</body>
+</html>
