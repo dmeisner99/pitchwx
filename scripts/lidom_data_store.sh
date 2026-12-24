@@ -12,6 +12,13 @@ set -euo pipefail
 : "${PITCHWX_DATA_DIR:?set PITCHWX_DATA_DIR to the data folder}"
 branch="${DATA_BRANCH:-lidom-data}"
 
+# Leave the pitchwx checkout before running git: actions/checkout stores that repository's
+# credentials in its git config, and git would send them to the data repository instead of
+# the token in DATA_URL ("Repository not found").
+mkdir -p "${PITCHWX_DATA_DIR}"
+PITCHWX_DATA_DIR="$(cd "${PITCHWX_DATA_DIR}" && pwd)"
+cd "$(mktemp -d)"
+
 # A failed lookup (bad token, network) must stop the job, not look like an empty store.
 heads="$(git ls-remote --symref "${DATA_URL}" HEAD "refs/heads/${branch}")"
 default_branch="$(sed -n 's#^ref: refs/heads/\(.*\)\tHEAD$#\1#p' <<<"${heads}")"
@@ -22,7 +29,6 @@ fi
 
 case "${1:-}" in
   restore)
-    mkdir -p "${PITCHWX_DATA_DIR}"
     if grep -q "refs/heads/${branch}$" <<<"${heads}"; then
       work="$(mktemp -d)"
       git clone -q --depth 1 --single-branch --branch "${branch}" "${DATA_URL}" "${work}"

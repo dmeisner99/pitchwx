@@ -787,3 +787,19 @@ def test_season_baselines_use_one_density_for_every_park(tmp_path):
     base = expectation.load_season_baselines(2026, tmp_path, coef=1.0)
     assert base.attrs["ref_rho"] == pytest.approx(1.15)
     assert base.iloc[0]["baseline_movement_in"] == pytest.approx(15.0)
+
+
+def test_data_store_ignores_the_checkouts_own_git_settings(tmp_path, data_repo):
+    # In Actions the script starts inside the pitchwx checkout, whose git config sends that
+    # repository's credentials to github.com. Those must not reach the data repository.
+    checkout, folder = tmp_path / "checkout", tmp_path / "data_private"
+    _git("init", "-q", str(checkout))
+    _git("config", f"url.{tmp_path / 'wrong.git'}.insteadOf", str(data_repo), cwd=checkout)
+    folder.mkdir()
+    (folder / "a.txt").write_text("a")
+    script = Path(__file__).resolve().parents[1] / "scripts" / "lidom_data_store.sh"
+    for command in ("save", "restore"):
+        done = subprocess.run(
+            ["bash", str(script), command], cwd=checkout, capture_output=True, text=True,
+            env={**os.environ, "DATA_URL": str(data_repo), "PITCHWX_DATA_DIR": str(folder)})
+        assert done.returncode == 0, done.stderr

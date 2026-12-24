@@ -30,6 +30,8 @@ jobs:
       END_INPUT: ${{ inputs.end }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Check private storage configuration
         id: storage
         env:
