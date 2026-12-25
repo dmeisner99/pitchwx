@@ -159,11 +159,15 @@ before treating absolute air density as final.
 
 ### Pregame air report
 
-The pregame workflow runs at minute 37, hours 16–22 UTC, during October–February
-(the `lidom_pregame.yml` schedule). It restores the private data snapshot, then
-anchors one report window to the most recent `hh:37` UTC slot so delayed runs do
-not send duplicate or missing game reports. Use `--all` for a manual report of every
-remaining game on a date.
+Each game's report goes out about 80 minutes before first pitch. GitHub starts scheduled
+jobs late and skips some, so the workflow does not rely on the clock: any run on a game
+day waits for the right time, sends each game once and remembers what it sent. It has
+hourly chances to start (10:13–22:13 UTC, October–February) plus one after each backfill,
+and starts a fresh run itself when a game is more than about five hours away.
+
+To send reports right away, run the workflow by hand with `all` ticked or with starters
+filled in, or use `--all` on the command line. Those are extra messages; the automatic
+report still goes out.
 
 ```bash
 export PITCHWX_DATA_DIR=~/pitchwx_data_private
@@ -180,7 +184,7 @@ Set `ALERT_WEBHOOK_URL` to send each game's English and Spanish report to a priv
 Discord- or Slack-compatible webhook. `DEEPSEEK_API_KEY` is optional: without it,
 the grounded deterministic template is used. `DEEPSEEK_MODEL` defaults to
 `deepseek-flash`. In GitHub Actions, report text and player names are never written
-to public logs; only slot counts, send counts, narration paths and warnings are
+to public logs; only game counts, send counts, narration paths and warnings are
 logged. The workflow never pushes the private data repository.
 
 ### Bullpen budget screen
