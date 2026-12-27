@@ -13,6 +13,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+import requests
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import lidom_backfill as backfill  # noqa: E402
@@ -547,37 +548,118 @@ def test_fit_ignores_degenerate_control_warnings():
     assert np.all(np.isfinite(out["se"]))
 
 
-def test_pregame_slot_window_and_delayed_run():
-    starts = [
-        "2026-12-20T20:00:00Z", "2026-12-20T21:00:00Z",
-        "2026-12-20T22:00:00Z", "2026-12-20T23:00:00Z",
-        "2026-12-20T23:15:00Z",
-    ]
-    for start_text in starts:
-        start = pd.Timestamp(start_text)
-        # One 40-minute-late run cannot place the game in more than one slot.
-        schedule = pd.DataFrame([{
-            "game_pk": 1, "start_utc": start,
-            "status": "Scheduled", "venue_id": 3049,
-        }])
-        hits = 0
-        for run in (start - timedelta(minutes=105), start - timedelta(minutes=65),
-                    start - timedelta(minutes=25), start + timedelta(minutes=15)):
-            hits += len(pregame.games_in_slot(schedule, run.to_pydatetime()))
-        assert hits >= 1
+class FakeDay:
+    """A clock, a schedule and a message log for testing the waiting job."""
 
-    for start_text in starts:
-        start = pd.Timestamp(start_text)
-        schedule = pd.DataFrame([{
-            "game_pk": 1, "start_utc": start,
-            "status": "Scheduled", "venue_id": 3049,
-        }])
-        selected_runs = []
-        for minute in range(0, 24 * 60, 5):
-            run = pd.Timestamp("2026-12-20T00:00:00Z") + timedelta(minutes=minute)
-            if not pregame.games_in_slot(schedule, run.to_pydatetime()).empty:
-                selected_runs.append(run)
-        assert len(set(pregame.slot_start(r.to_pydatetime()) for r in selected_runs)) == 1
+    def __init__(self, monkeypatch, now, starts):
+        self.now = pd.Timestamp(now).to_pydatetime()
+        self.schedule = pd.DataFrame([
+            {"game_pk": pk, "start_utc": pd.Timestamp(start), "status": "Scheduled",
+             "venue_id": 3049} for pk, start in starts.items()])
+        self.sent = []
+        self.failures = 0
+        monkeypatch.setattr(pregame.statsapi, "schedule", lambda day: self.schedule.copy())
+
+    def sleep(self, seconds):
+        self.now += timedelta(seconds=seconds)
+
+    def send(self, games, now):
+        if self.failures:
+            self.failures -= 1
+            return set()
+        for pk in games["game_pk"]:
+            self.sent.append((int(pk), now.strftime("%H:%M")))
+        return {int(pk) for pk in games["game_pk"]}
+
+    def run(self, path, hours=5.25):
+        return pregame.watch(date(2026, 12, 27), path, timedelta(hours=hours), self.send,
+                             clock=lambda: self.now, sleep=self.sleep)
+
+
+SUNDAY = {1: "2026-12-27T21:00:00Z", 2: "2026-12-27T23:30:00Z"}
+
+
+@pytest.mark.parametrize("started", ["2026-12-27T17:15:00Z", "2026-12-27T19:00:00Z"])
+def test_watch_reports_each_game_80_minutes_before_it_starts(monkeypatch, tmp_path, started):
+    day = FakeDay(monkeypatch, started, SUNDAY)
+    assert day.run(tmp_path / "sent.json") == "done"
+    assert day.sent == [(1, "19:40"), (2, "22:10")]
+
+
+def test_watch_that_starts_late_reports_at_once_and_skips_started_games(monkeypatch, tmp_path):
+    day = FakeDay(monkeypatch, "2026-12-27T20:30:00Z", SUNDAY)
+    day.run(tmp_path / "sent.json")
+    assert day.sent == [(1, "20:30"), (2, "22:10")]
+    late = FakeDay(monkeypatch, "2026-12-27T21:26:00Z", SUNDAY)
+    late.run(tmp_path / "other.json")
+    assert late.sent == [(2, "22:10")]
+
+
+def test_watch_never_sends_a_game_twice(monkeypatch, tmp_path):
+    first = FakeDay(monkeypatch, "2026-12-27T19:00:00Z", SUNDAY)
+    first.run(tmp_path / "sent.json")
+    again = FakeDay(monkeypatch, "2026-12-27T20:10:00Z", SUNDAY)
+    assert again.run(tmp_path / "sent.json") == "done"
+    assert again.sent == []
+    # Yesterday's file must not hide today's games.
+    assert pregame.read_sent(tmp_path / "sent.json", date(2026, 12, 28)) == set()
+
+
+def test_watch_hands_over_before_the_job_limit_and_the_next_run_finishes(monkeypatch, tmp_path):
+    day = FakeDay(monkeypatch, "2026-12-27T10:17:00Z", SUNDAY)
+    assert day.run(tmp_path / "sent.json") == "handoff"
+    day.now = pd.Timestamp("2026-12-27T15:30:00Z").to_pydatetime()
+    assert day.run(tmp_path / "sent.json") == "handoff"  # game 2 is due after this job ends
+    assert day.sent == [(1, "19:40")]
+    assert day.run(tmp_path / "sent.json") == "done"
+    assert day.sent == [(1, "19:40"), (2, "22:10")]
+
+
+def test_watch_retries_and_follows_schedule_changes(monkeypatch, tmp_path):
+    day = FakeDay(monkeypatch, "2026-12-27T19:00:00Z", SUNDAY)
+    day.failures = 2
+    day.schedule.loc[1, "status"] = "Postponed"
+    assert day.run(tmp_path / "sent.json") == "done"
+    assert day.sent == [(1, "19:50")]
+
+
+def test_watch_waits_out_a_schedule_outage(monkeypatch, tmp_path):
+    day = FakeDay(monkeypatch, "2026-12-27T19:00:00Z", SUNDAY)
+    answers = [requests.ConnectionError("down")]
+
+    def schedule(_):
+        if answers:
+            raise answers.pop()
+        return day.schedule.copy()
+
+    monkeypatch.setattr(pregame.statsapi, "schedule", schedule)
+    assert day.run(tmp_path / "sent.json") == "done"
+    assert [pk for pk, _ in day.sent] == [1, 2]
+
+
+def test_webhook_errors_are_logged_without_the_address(monkeypatch, tmp_path, caplog):
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("ALERT_WEBHOOK_URL", "https://hooks.slack.com/services/SECRET")
+    monkeypatch.setattr(pregame.weather, "fetch_live_metars", lambda stations: pd.DataFrame())
+    monkeypatch.setattr(pregame, "resolve_live_air", lambda *a: {})
+    monkeypatch.setattr(pregame, "build_report_facts", lambda *a: {"park": "Synthetic"})
+
+    def broken(*args, **kwargs):
+        raise requests.HTTPError("403 for url: https://hooks.slack.com/services/SECRET")
+
+    monkeypatch.setattr(pregame.notify, "send_message", broken)
+    games = pd.DataFrame([{"game_pk": 1, "venue_id": 3049, "status": "Scheduled"}])
+    sent = pregame.send_reports(games, date(2026, 12, 27), 2026, tmp_path,
+                                pd.Timestamp("2026-12-27T19:40:00Z").to_pydatetime())
+    assert sent == set()
+    assert "HTTPError" in caplog.text and "SECRET" not in caplog.text
+
+
+def test_pregame_workflow_waits_and_hands_over():
+    path = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "lidom_pregame.yml"
+    text = path.read_text(encoding="utf-8")
+    assert "--watch" in text and "handoff == 'true'" in text
+    assert "timeout-minutes: 345" in text  # GitHub stops jobs at 6 hours
 
 
 def test_air_neutral_baseline_recovers_neutral_movement():
@@ -661,10 +743,10 @@ def test_pregame_public_logs_no_report_text(monkeypatch, capsys):
         "home_probable_pitcher": "Confidential Pitcher Name",
     }])
     monkeypatch.setattr(pregame.statsapi, "schedule", lambda day: schedule)
-    monkeypatch.setattr(pregame, "games_in_slot", lambda schedule, now: schedule.iloc[0:0])
+    monkeypatch.setattr(pregame, "open_games", lambda schedule, sent, now: schedule.iloc[0:0])
     assert pregame.main(["--date", "2026-12-27", "--data", "/tmp"]) == 0
     output = capsys.readouterr().out
-    assert "games in slot: 0" in output
+    assert "games selected: 0" in output
     assert "Confidential Pitcher Name" not in output
     assert "EN:" not in output
 

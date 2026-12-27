@@ -7,7 +7,9 @@ import json
 import logging
 import os
 import sys
+import time
 import unicodedata
+from collections.abc import Callable
 from contextlib import suppress
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -15,6 +17,7 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+import requests
 
 from pitchwx.lidom import config, expectation, narrate, notify, statsapi, weather
 from pitchwx.weather.wind import field_components
@@ -35,26 +38,76 @@ MAX_PITCH_LINES = 3  # a starter's most-used pitch types, to keep the message sh
 FINISHED_STATUSES = {"Final", "Completed Early", "Postponed", "Cancelled", "Canceled"}
 
 
-def slot_start(now: datetime) -> datetime:
-    """Most recent UTC clock slot ending at minute 37."""
-    now = pd.Timestamp(now)
-    now = now.tz_localize("UTC") if now.tzinfo is None else now.tz_convert("UTC")
-    base = now.floor("h")
-    if now.minute >= 37:
-        return base.replace(minute=37, second=0, microsecond=0).to_pydatetime()
-    return (base - timedelta(hours=1)).replace(minute=37, second=0, microsecond=0).to_pydatetime()
+REPORT_LEAD = timedelta(minutes=80)  # how long before first pitch a report goes out
+RECHECK = timedelta(minutes=20)      # look for schedule changes while waiting
+RETRY = timedelta(minutes=5)         # wait before retrying a report that could not be sent
 
 
-def games_in_slot(schedule: pd.DataFrame, now: datetime) -> pd.DataFrame:
-    """Schedule rows whose starts are 45 to 105 minutes after the slot."""
+def open_games(schedule: pd.DataFrame, sent: set[int], now: datetime) -> pd.DataFrame:
+    """Games that have not started, finished or been reported yet."""
     if schedule is None or schedule.empty:
         return pd.DataFrame(columns=schedule.columns if schedule is not None else [])
-    slot = pd.Timestamp(slot_start(now))
-    lo, hi = slot + timedelta(minutes=45), slot + timedelta(minutes=105)
     starts = pd.to_datetime(schedule["start_utc"], utc=True, errors="coerce")
     status = schedule["status"].fillna("").astype(str)
-    mask = starts.ge(lo) & starts.lt(hi) & ~status.isin(FINISHED_STATUSES)
+    mask = (starts.gt(pd.Timestamp(now)) & ~status.isin(FINISHED_STATUSES)
+            & ~schedule["game_pk"].astype(int).isin(sent))
     return schedule.loc[mask].copy().reset_index(drop=True)
+
+
+def read_sent(path: Path, day: date) -> set[int]:
+    """Games already reported on this date, from the sent file."""
+    if not path.exists():
+        return set()
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    return set(saved["sent"]) if saved.get("date") == day.isoformat() else set()
+
+
+def watch(
+    day: date,
+    sent_path: Path,
+    max_wait: timedelta,
+    send: Callable[[pd.DataFrame, datetime], set[int]],
+    clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+    sleep: Callable[[float], None] = time.sleep,
+) -> str:
+    """Wait for each of the day's games and report it about 80 minutes before it starts.
+
+    GitHub starts scheduled jobs late or not at all, so the job can begin at any time that
+    day. Returns "done", or "handoff" when the next report is due after this job must end.
+    """
+    deadline = clock() + max_wait
+    sent = read_sent(sent_path, day)
+    while True:
+        now = clock()
+        try:
+            games = open_games(statsapi.schedule(day), sent, now)
+        except requests.RequestException as exc:
+            logger.warning("Schedule not available: %s", type(exc).__name__)
+            if now + RETRY > deadline:
+                return "handoff"
+            sleep(RETRY.total_seconds())
+            continue
+        if games.empty:
+            return "done"
+        due_at = pd.to_datetime(games["start_utc"], utc=True) - REPORT_LEAD
+        due = games[due_at <= pd.Timestamp(now)]
+        if not due.empty:
+            done = send(due, now)
+            if done:
+                sent |= done
+                sent_path.write_text(json.dumps({"date": day.isoformat(), "sent": sorted(sent)}),
+                                     encoding="utf-8")
+            if len(done) == len(due):
+                continue
+            pause = RETRY
+        else:
+            wake = due_at.min().to_pydatetime()
+            if wake > deadline:
+                return "handoff"
+            pause = min(wake - now, RECHECK)
+        if now + pause > deadline:
+            return "handoff"
+        sleep(max(pause.total_seconds(), 1.0))
 
 
 def latest_complete_metar(
@@ -358,32 +411,15 @@ def _public_log(message: str) -> None:
     print(message)
 
 
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--date", required=True, help="Local official date YYYY-MM-DD")
-    parser.add_argument("--all", action="store_true", help="Report every remaining game")
-    parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--data", default=config.data_dir())
-    parser.add_argument("--season", type=int)
-    parser.add_argument("--starters", default="",
-                        help='Probable starters, e.g. "Aguilas=Luis Pena; Licey=Albert Abreu"')
-    args = parser.parse_args(argv)
-
-    day = date.fromisoformat(args.date)
-    season = args.season or infer_season(day)
-    data_dir = Path(args.data)
+def send_reports(
+    games: pd.DataFrame, day: date, season: int, data_dir: Path, now: datetime,
+    starters: str = "", dry_run: bool = False,
+) -> set[int]:
+    """Build and send one report per game; return the games that were sent."""
     public = os.environ.get("GITHUB_ACTIONS") is not None
-    now = datetime.now(timezone.utc)
-
-    schedule = statsapi.schedule(day)
-    selected = schedule if args.all else games_in_slot(schedule, now)
-    if public:
-        _public_log(f"games in slot: {len(selected)}")
-    if selected.empty:
-        return 0
-
+    webhook = os.environ.get("ALERT_WEBHOOK_URL")
     stations = sorted(
-        {str(s).upper() for s in selected.merge(
+        {str(s).upper() for s in games.merge(
             config.load_lidom_parks()[["venue_id", "station", "backup_station"]],
             on="venue_id", how="left",
         )[["station", "backup_station"]].stack() if pd.notna(s)}
@@ -396,14 +432,12 @@ def main(argv: list[str] | None = None) -> int:
             logger.warning("%s", exc)
         baselines = pd.DataFrame()
     coef = config.movement_coefficient()
-    selected = apply_starters(selected, args.starters, baselines)
+    games = apply_starters(games, starters, baselines)
 
-    sent = 0
+    sent: set[int] = set()
     narration_paths: set[str] = set()
-    webhook = os.environ.get("ALERT_WEBHOOK_URL")
-    for _, game in selected.iterrows():
-        status = str(game.get("status") or "")
-        if status in FINISHED_STATUSES:
+    for _, game in games.iterrows():
+        if str(game.get("status") or "") in FINISHED_STATUSES:
             continue
         try:
             park = config.park_by_venue(game["venue_id"])
@@ -415,26 +449,25 @@ def main(argv: list[str] | None = None) -> int:
                 game, live, park, norm_rho, norm_games, thin_norm, baselines, coef
             )
         except (KeyError, ValueError, OSError) as exc:
-            if public:
-                logger.warning("game report skipped: %s", exc)
-            else:
-                logger.warning("Skipping game %s: %s", game.get("game_pk"), exc)
+            logger.warning("Skipping game %s: %s", game.get("game_pk"), exc)
             continue
 
         narration = narrate.narrate(facts)
         narration_paths.add(narration.path)
         text = narrate.narration_text(narration)
-        if public:
-            if webhook and not args.dry_run and notify.send_message(text, webhook_url=webhook):
-                sent += 1
-        elif args.dry_run or not webhook:
-            notify.send_message(text, webhook_url=webhook, dry_run=True)
-        else:
-            if notify.send_message(text, webhook_url=webhook):
-                sent += 1
+        try:
+            # In Actions the text is never printed, because the logs are public.
+            if (webhook or not public) and notify.send_message(
+                text, webhook_url=webhook, dry_run=dry_run or not webhook
+            ):
+                sent.add(int(game["game_pk"]))
+        except requests.RequestException as exc:
+            # The error text can contain the webhook address, so log only its type.
+            logger.warning("Message for game %s not sent: %s",
+                           game.get("game_pk"), type(exc).__name__)
 
         if not public:
-            out = data_dir / "pregame" / args.date / f"{int(game['game_pk'])}.json"
+            out = data_dir / "pregame" / day.isoformat() / f"{int(game['game_pk'])}.json"
             out.parent.mkdir(parents=True, exist_ok=True)
             out.write_text(
                 json.dumps({"facts": facts, "text": text}, ensure_ascii=False, indent=2),
@@ -444,9 +477,57 @@ def main(argv: list[str] | None = None) -> int:
     if public:
         if not webhook:
             _public_log("no webhook configured")
-        _public_log(f"messages sent: {sent}")
+        _public_log(f"messages sent: {len(sent)}")
         for path in sorted(narration_paths):
             _public_log(f"narration path: {path}")
+    return sent
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--date", required=True, help="Local official date YYYY-MM-DD")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--all", action="store_true", help="Report every remaining game now")
+    mode.add_argument("--watch", action="store_true",
+                      help="Wait, and report each game about 80 minutes before it starts")
+    parser.add_argument("--sent-file", type=Path, default=Path("pregame_sent.json"),
+                        help="Where --watch remembers which games it has reported")
+    parser.add_argument("--max-hours", type=float, default=5.25,
+                        help="Longest time --watch may run before handing over")
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--data", default=config.data_dir())
+    parser.add_argument("--season", type=int)
+    parser.add_argument("--starters", default="",
+                        help='Probable starters, e.g. "Aguilas=Luis Pena; Licey=Albert Abreu"')
+    args = parser.parse_args(argv)
+
+    day = date.fromisoformat(args.date)
+    season = args.season or infer_season(day)
+    data_dir = Path(args.data)
+    public = os.environ.get("GITHUB_ACTIONS") is not None
+
+    if args.watch:
+        if not os.environ.get("ALERT_WEBHOOK_URL"):
+            _public_log("no webhook configured")
+            return 0
+        outcome = watch(
+            day, args.sent_file, timedelta(hours=args.max_hours),
+            lambda games, now: send_reports(games, day, season, data_dir, now),
+        )
+        _public_log(f"watch finished: {outcome}")
+        output = os.environ.get("GITHUB_OUTPUT")
+        if output:
+            with open(output, "a", encoding="utf-8") as handle:
+                handle.write(f"handoff={'true' if outcome == 'handoff' else 'false'}\n")
+        return 0
+
+    now = datetime.now(timezone.utc)
+    schedule = statsapi.schedule(day)
+    selected = schedule if args.all else open_games(schedule, set(), now)
+    if public:
+        _public_log(f"games selected: {len(selected)}")
+    if not selected.empty:
+        send_reports(selected, day, season, data_dir, now, args.starters, args.dry_run)
     return 0
 
 

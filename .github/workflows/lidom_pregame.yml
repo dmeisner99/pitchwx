@@ -1,5 +1,9 @@
 name: LIDOM pregame air report
 
+# GitHub starts scheduled jobs late, and skips many of them. So any run on a game day waits
+# until 80 minutes before each first pitch and reports each game once. The hourly schedule
+# and the backfill are just several chances for one run to start; later runs find nothing
+# left to send. Started by hand with "all" or "starters", it reports right away.
 on:
   workflow_dispatch:
     inputs:
@@ -8,7 +12,7 @@ on:
         required: false
         default: ""
       all:
-        description: "Report every remaining game"
+        description: "Report every remaining game right now"
         required: false
         type: boolean
         default: false
@@ -17,17 +21,21 @@ on:
         required: false
         default: ""
   schedule:
-    - cron: "37 16-22 * 10-12,1-2 *"
+    - cron: "13 10-22 * 10-12,1-2 *"
+  workflow_run:
+    workflows: ["LIDOM backfill"]
+    types: [completed]
 
 permissions:
   contents: read
+  actions: write  # to start the next run when a game is more than five hours away
 
 jobs:
   pregame:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 345
     concurrency:
-      group: lidom-pregame
+      group: lidom-pregame-${{ (inputs.all || inputs.starters) && 'now' || 'watch' }}
       cancel-in-progress: false
     env:
       PITCHWX_DATA_DIR: ${{ github.workspace }}/data_private
@@ -62,22 +70,50 @@ jobs:
       - name: Install
         if: ${{ steps.storage.outputs.configured == 'true' }}
         run: pip install -e ".[live]"
-      - name: Run pregame report
-        if: ${{ steps.storage.outputs.configured == 'true' }}
+      - name: Resolve date and mode
+        id: mode
         env:
           REQUESTED_DATE: ${{ inputs.date }}
           REPORT_ALL: ${{ inputs.all }}
           STARTERS: ${{ inputs.starters }}
         run: |
+          echo "day=${REQUESTED_DATE:-$(TZ=America/Santo_Domingo date +%F)}" >> "${GITHUB_OUTPUT}"
+          if [ "${REPORT_ALL}" = "true" ] || [ -n "${STARTERS}" ]; then
+            echo "watch=false" >> "${GITHUB_OUTPUT}"
+          else
+            echo "watch=true" >> "${GITHUB_OUTPUT}"
+          fi
+      - name: Recall which games were already reported
+        if: ${{ steps.storage.outputs.configured == 'true' && steps.mode.outputs.watch == 'true' }}
+        uses: actions/cache/restore@v4
+        with:
+          path: pregame_sent.json
+          key: lidom-pregame-sent-${{ steps.mode.outputs.day }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: lidom-pregame-sent-${{ steps.mode.outputs.day }}-
+      - name: Run pregame report
+        id: report
+        if: ${{ steps.storage.outputs.configured == 'true' }}
+        env:
+          DAY: ${{ steps.mode.outputs.day }}
+          WATCH: ${{ steps.mode.outputs.watch }}
+          STARTERS: ${{ inputs.starters }}
+        run: |
           set -euo pipefail
-          if [ -z "${REQUESTED_DATE}" ]; then
-            REQUESTED_DATE="$(TZ=America/Santo_Domingo date +%F)"
+          args=(--date "${DAY}" --data "${PITCHWX_DATA_DIR}")
+          if [ "${WATCH}" = "true" ]; then
+            args+=(--watch --sent-file pregame_sent.json)
+          else
+            args+=(--all --starters "${STARTERS}")
           fi
-          args=(--date "${REQUESTED_DATE}" --data "${PITCHWX_DATA_DIR}")
-          if [ "${REPORT_ALL}" = "true" ]; then
-            args+=(--all)
-          fi
-          if [ -n "${STARTERS}" ]; then
-            args+=(--starters "${STARTERS}")
-          fi
-          python scripts/lidom_pregame.py "${args[@]}"
+          python -u scripts/lidom_pregame.py "${args[@]}"
+      - name: Remember which games were reported
+        if: ${{ always() && steps.mode.outputs.watch == 'true' && hashFiles('pregame_sent.json') != '' }}
+        uses: actions/cache/save@v4
+        with:
+          path: pregame_sent.json
+          key: lidom-pregame-sent-${{ steps.mode.outputs.day }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Start the next run
+        if: ${{ steps.report.outputs.handoff == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run lidom_pregame.yml --repo "${GITHUB_REPOSITORY}" --ref "${GITHUB_REF_NAME}"
