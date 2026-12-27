@@ -197,7 +197,7 @@ sends a short English and Spanish message when a pitcher's main fastball meets a
 
 | Rule | Last five fastballs | What it cost MLB pitchers, 2022-2026 |
 | --- | --- | --- |
-| Light | 2.0+ mph slower than his season average | +16 wOBA points (SE 5.5) |
+| Light | 2.0+ mph slower than his season average | +18 wOBA points (SE 5.5) |
 | Fading | 1.5+ mph slower than his first eight tonight | +13 (SE 3.7) |
 | Flat | 3.0+ in less movement than his season average in this air | +19 (SE 4.4) |
 
@@ -205,7 +205,11 @@ The costs come from 907,626 MLB plate appearances with the same pitcher, pitch c
 through the order and batter quality (`scripts/live_rule_check.py`). They are averages from
 MLB, not proof of an injury or a promise about the next hitter. Losing movement during a game
 and missing the zone showed no clear cost, so they are not alerts. In this season's LIDOM
-games the rules would have fired about once a game. Each rule is sent once per pitcher, and a
+games the rules would have fired about once a game (137 alerts in 150 games).
+
+A fastball 4+ mph under the pitcher's own median so far that night is left out. LIDOM's live
+feed sometimes labels a changeup as a fastball: 3% of its fastballs are that slow, against
+0.1% in MLB, and one or two in five can look like lost speed. Each rule is sent once per pitcher, and a
 closing message says how many pitchers were watched.
 
 The `LIDOM live pitch monitor` workflow waits for first pitch, follows every game to the last

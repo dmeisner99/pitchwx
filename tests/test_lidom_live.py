@@ -49,6 +49,14 @@ def test_fading_compares_the_last_five_with_the_first_eight():
     assert rules(outing([95.0] * 8 + [93.4] * 5, pitcher=2), pd.DataFrame()) == [("fading", 13)]
 
 
+def test_changeups_labeled_as_fastballs_do_not_look_like_lost_speed():
+    slow = [95.0] * 8 + [94.8, 87.0, 94.9, 88.0, 94.7, 94.8, 87.5, 94.9]
+    assert rules(outing(slow)) == []
+    assert alerts.same_pitch(pd.Series(slow)).sum() == len(slow) - 3
+    # A real drop still counts, even with one mislabeled pitch in the middle of it.
+    assert rules(outing([95.0] * 8 + [93.4, 87.0, 93.4, 93.4, 93.4, 93.4])) == [("fading", 14)]
+
+
 def test_flat_fastball_allows_for_the_air():
     flat = outing([95.0] * 6, [16.9] * 6)
     assert rules(flat) == [("flat", 5)]

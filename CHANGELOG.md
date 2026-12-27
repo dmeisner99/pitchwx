@@ -26,3 +26,4 @@ All notable changes to PitchWX are documented here. Format follows
   `dashboard/lidom-core.js`; `scripts/lidom_air_norms.py` writes the air norms it uses.
 - Live page: ERA, WHIP and K/9 over each pitcher's last five outings in any league.
 - Pregame workflow: starters typed in by hand no longer appear in the public Actions log.
+- Live alerts and page: ignore "fastballs" 4+ mph under the pitcher's own median that night, which LIDOM's feed often mislabels; MLB evidence rerun with the same filter (light is now +18).
