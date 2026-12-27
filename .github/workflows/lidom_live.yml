@@ -1,0 +1,91 @@
+name: LIDOM live pitch monitor
+
+# Any run on a game day waits for first pitch, follows every game to its last out, and
+# starts a fresh run before GitHub's six-hour limit. GitHub starts scheduled jobs late or
+# not at all, so the schedule and the two workflows below are several chances to start.
+on:
+  workflow_dispatch:
+    inputs:
+      date:
+        description: "Local official date YYYY-MM-DD"
+        required: false
+        default: ""
+  schedule:
+    - cron: "43 11-23 * 10-12,1-2 *"
+  workflow_run:
+    workflows: ["LIDOM backfill", "LIDOM pregame air report"]
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: write  # to start the next run
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 345
+    concurrency:
+      group: lidom-live
+      cancel-in-progress: false
+    env:
+      PITCHWX_DATA_DIR: ${{ github.workspace }}/data_private
+      ALERT_WEBHOOK_URL: ${{ secrets.ALERT_WEBHOOK_URL }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check private storage configuration
+        id: storage
+        env:
+          DATA_REPO: ${{ vars.PITCHWX_DATA_REPO }}
+          DATA_TOKEN: ${{ secrets.PITCHWX_DATA_TOKEN }}
+        run: |
+          if [ -n "${DATA_REPO}" ] && [ -n "${DATA_TOKEN}" ] && [ -n "${ALERT_WEBHOOK_URL}" ]; then
+            echo "configured=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "::warning::Private storage or the webhook is not configured; stopping."
+            echo "configured=false" >> "${GITHUB_OUTPUT}"
+          fi
+      - name: Restore private data
+        if: ${{ steps.storage.outputs.configured == 'true' }}
+        env:
+          DATA_URL: https://x-access-token:${{ secrets.PITCHWX_DATA_TOKEN }}@github.com/${{ vars.PITCHWX_DATA_REPO }}.git
+        run: scripts/lidom_data_store.sh restore
+      - uses: actions/setup-python@v5
+        if: ${{ steps.storage.outputs.configured == 'true' }}
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        if: ${{ steps.storage.outputs.configured == 'true' }}
+        run: pip install -e ".[live]"
+      - name: Resolve date
+        id: day
+        env:
+          REQUESTED_DATE: ${{ inputs.date }}
+        run: echo "day=${REQUESTED_DATE:-$(TZ=America/Santo_Domingo date +%F)}" >> "${GITHUB_OUTPUT}"
+      - name: Recall what was already sent
+        if: ${{ steps.storage.outputs.configured == 'true' }}
+        uses: actions/cache/restore@v4
+        with:
+          path: live_seen.json
+          key: lidom-live-seen-${{ steps.day.outputs.day }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: lidom-live-seen-${{ steps.day.outputs.day }}-
+      - name: Follow the games
+        id: live
+        if: ${{ steps.storage.outputs.configured == 'true' }}
+        env:
+          DAY: ${{ steps.day.outputs.day }}
+        run: python -u scripts/lidom_live.py --date "${DAY}" --data "${PITCHWX_DATA_DIR}"
+      - name: Remember what was sent
+        if: ${{ always() && hashFiles('live_seen.json') != '' }}
+        uses: actions/cache/save@v4
+        with:
+          path: live_seen.json
+          key: lidom-live-seen-${{ steps.day.outputs.day }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Start the next run
+        if: ${{ steps.live.outputs.handoff == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DAY: ${{ steps.day.outputs.day }}
+        run: gh workflow run lidom_live.yml --repo "${GITHUB_REPOSITORY}" --ref "${GITHUB_REF_NAME}" -f date="${DAY}"

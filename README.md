@@ -190,6 +190,32 @@ the grounded deterministic template is used. `DEEPSEEK_MODEL` defaults to
 to public logs; only game counts, send counts, narration paths and warnings are
 logged. The workflow never pushes the private data repository.
 
+### Live pitch monitor
+
+`scripts/lidom_live.py` follows the day's LIDOM games (about 20 seconds between checks) and
+sends a short English and Spanish message when a pitcher's main fastball meets a rule:
+
+| Rule | Last five fastballs | What it cost MLB pitchers, 2022-2026 |
+| --- | --- | --- |
+| Light | 2.0+ mph slower than his season average | +16 wOBA points (SE 5.5) |
+| Fading | 1.5+ mph slower than his first eight tonight | +13 (SE 3.7) |
+| Flat | 3.0+ in less movement than his season average in this air | +19 (SE 4.4) |
+
+The costs come from 907,626 MLB plate appearances with the same pitcher, pitch count, times
+through the order and batter quality (`scripts/live_rule_check.py`). They are averages from
+MLB, not proof of an injury or a promise about the next hitter. Losing movement during a game
+and missing the zone showed no clear cost, so they are not alerts. In this season's LIDOM
+games the rules would have fired about once a game. Each rule is sent once per pitcher, and a
+closing message says how many pitchers were watched.
+
+The `LIDOM live pitch monitor` workflow waits for first pitch, follows every game to the last
+out and starts a fresh run before GitHub's six-hour limit. Its public logs hold no names or
+numbers.
+
+```bash
+python scripts/lidom_live.py --date 2026-12-27 --dry-run
+```
+
 ### Bullpen budget screen
 
 `dashboard/bullpen.html` shows which relievers each LIDOM team can lean on for a given
@@ -251,7 +277,8 @@ scripts/      three_park_analysis.py, coors_check.py, reliever_sensitivity.py,
               reliever_sensitivity_home.py, two_park_analysis.py, fa_2026_analysis.py,
               fa_2026_figures.py, wxoba.py, movement_channel.py,
               german_case_study.py, park_case_study.py, fetch_game_details.py,
-              lidom_backfill.py, lidom_movement.py,
+              lidom_backfill.py, lidom_movement.py, lidom_pregame.py, lidom_live.py,
+              live_rule_check.py,
               match_pitches_to_metars.py
 tests/
 ```
