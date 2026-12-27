@@ -65,6 +65,7 @@ def test_live_flags_match_the_slack_rules():
     for outing in range(60):
         n = 40
         mph = 95 + rng.normal(0, 0.8, n) - rng.uniform(0, 4) * (np.arange(n) > 15)
+        mph -= 7 * (rng.random(n) < 0.08)  # changeups labeled as fastballs
         inches = 20 + rng.normal(0, 1.5, n) - rng.uniform(0, 5)
         pitches = pd.DataFrame({
             "game_pk": outing, "pitcher_id": 1, "pitcher_name": "Synthetic", "half": "top",
@@ -93,6 +94,7 @@ def test_page_and_slack_use_the_same_thresholds():
     assert (live["window"], live["first"]) == (alerts.WINDOW, alerts.FIRST)
     assert (live["light"], live["fading"], live["flat"]) == (
         alerts.LIGHT_MPH, alerts.FADING_MPH, alerts.FLAT_IN)
+    assert live["mislabel"] == alerts.MISLABEL_MPH
     assert live["cost"] == {rule: cost for rule, (cost, _) in alerts.MLB_COST.items()}
 
 

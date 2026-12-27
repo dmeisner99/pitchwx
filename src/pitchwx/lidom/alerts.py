@@ -10,6 +10,10 @@ They come from 907,626 MLB plate appearances, 2022-2026 (scripts/live_rule_check
 With the same pitcher, pitch count, times through the order and batter quality, hitters
 did better by the wOBA points in MLB_COST when a pitcher was in each state. Losing movement
 during a game, and missing the zone, showed no clear cost, so they are not alerts.
+
+LIDOM's live feed sometimes labels another pitch, usually a changeup, as a fastball: 3% of
+its fastballs are 4+ mph under the pitcher's own median that night, against 0.1% in MLB.
+``same_pitch`` leaves those out, because one or two in five can look like lost speed.
 """
 
 from __future__ import annotations
@@ -27,10 +31,11 @@ FIRST = 8             # fastballs averaged for "how he started tonight"
 LIGHT_MPH = 2.0
 FADING_MPH = 1.5
 FLAT_IN = 3.0
+MISLABEL_MPH = 4.0    # this far under his own median tonight is probably another pitch
 
 LIGHT, FADING, FLAT = "light", "fading", "flat"
 # wOBA points (.001) and standard error, from scripts/live_rule_check.py.
-MLB_COST = {LIGHT: (16, 5.5), FADING: (13, 3.7), FLAT: (19, 4.4)}
+MLB_COST = {LIGHT: (18, 5.5), FADING: (13, 3.7), FLAT: (19, 4.4)}
 
 _NAMES = {"FF": ("four-seam", "recta de cuatro costuras"), "SI": ("sinker", "sinker")}
 
@@ -54,6 +59,11 @@ class Alert:
     def key(self) -> str:
         """Each rule is reported once per pitcher and game."""
         return f"{self.game_pk}-{self.pitcher_id}-{self.rule}"
+
+
+def same_pitch(speeds: pd.Series) -> pd.Series:
+    """True for fastballs within MISLABEL_MPH of his median so far tonight, or faster."""
+    return speeds > speeds.expanding().median() - MISLABEL_MPH
 
 
 def main_fastball(
@@ -90,6 +100,7 @@ def find_alerts(
             continue
         pitch_type, base = main_fastball(fast, baselines, int(pitcher_id))
         fast = fast[fast["pitch_type"] == pitch_type]
+        fast = fast[same_pitch(fast["start_speed"])]
         now_mph = fast["start_speed"].rolling(WINDOW).mean()
         now_in = fast["movement_in"].rolling(WINDOW).mean()
         met: dict[str, pd.Series] = {}
@@ -176,6 +187,7 @@ def closing_text(pitches: pd.DataFrame, away: str, home: str, alerts: int) -> st
             continue
         kind = fast["pitch_type"].mode().iloc[0]
         speed = fast.loc[fast["pitch_type"] == kind, "start_speed"]
+        speed = speed[same_pitch(speed)]
         if len(speed) < FIRST + WINDOW:
             continue
         name = starter["pitcher_name"].iloc[0]

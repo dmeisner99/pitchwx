@@ -19,7 +19,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from pitchwx.lidom.alerts import FADING_MPH, FASTBALLS, FIRST, FLAT_IN, LIGHT_MPH, WINDOW
+from pitchwx.lidom.alerts import (
+    FADING_MPH, FASTBALLS, FIRST, FLAT_IN, LIGHT_MPH, WINDOW, same_pitch,
+)
 
 COLUMNS = ["game_pk", "at_bat_number", "pitch_number", "pitcher", "batter", "p_throws", "stand",
            "pitch_type", "release_speed", "pfx_x", "pfx_z", "woba_value", "woba_denom"]
@@ -37,6 +39,7 @@ def plate_appearances(pitches: pd.DataFrame, year: int) -> pd.DataFrame:
             .sort_values("n").drop_duplicates("pitcher", keep="last"))
     fast = fast.merge(main[["pitcher", "pitch_type"]], on=["pitcher", "pitch_type"])
     fast = fast.sort_values(ORDER, kind="stable")
+    fast = fast[fast.groupby(GAME)["release_speed"].transform(same_pitch).astype(bool)]
     by_game = fast.groupby(GAME)
     fast["i"] = by_game.cumcount()
     for column, name in (("release_speed", "mph"), ("movement", "inches")):

@@ -224,7 +224,7 @@ function airEffect(now, usual, moves, ref) {
 /* ---- Live game --------------------------------------------------------------------- */
 const FASTBALLS = ["FF", "SI"];
 /* Rules from src/pitchwx/lidom/alerts.py, with the wOBA points each cost MLB pitchers. */
-const LIVE = { window: 5, first: 8, light: 2.0, fading: 1.5, flat: 3.0, cost: { light: 16, fading: 13, flat: 19 } };
+const LIVE = { window: 5, first: 8, light: 2.0, fading: 1.5, flat: 3.0, mislabel: 4.0, cost: { light: 18, fading: 13, flat: 19 } };
 
 /* One row per pitch from a live feed, in order. */
 function livePitches(feed) {
@@ -260,6 +260,11 @@ function finishMoves(mine) {
   return Object.fromEntries(Object.entries(mine || {}).map(([k, t]) => [k, { n: t.n, inches: t.sum / t.n }]));
 }
 /* A pitcher's main fastball tonight and which rules his last five meet right now. */
+/* Leave out "fastballs" far under his own median so far tonight: LIDOM's live feed sometimes
+   labels a changeup as one, and one or two in five can look like lost speed. */
+function samePitch(rows) {
+  return rows.filter((r, i) => r.mph > median(rows.slice(0, i + 1).map((x) => x.mph)) - LIVE.mislabel);
+}
 function fastballWatch(rows, season, moves, now, ref) {
   const fast = rows.filter((r) => FASTBALLS.includes(r.type) && r.mph !== null);
   const known = FASTBALLS.filter((t) => season && season[t] && season[t].n >= 25)
@@ -267,7 +272,7 @@ function fastballWatch(rows, season, moves, now, ref) {
   const count = {};
   for (const r of fast.slice(0, LIVE.first)) count[r.type] = (count[r.type] || 0) + 1;
   const type = known || Object.keys(count).sort((a, b) => count[b] - count[a])[0] || null;
-  const mine = fast.filter((r) => r.type === type), last = mine.slice(-LIVE.window);
+  const mine = samePitch(fast.filter((r) => r.type === type)), last = mine.slice(-LIVE.window);
   const full = last.length === LIVE.window;
   const out = {
     type, speeds: mine.map((r) => r.mph), seasonMph: known ? season[known].mph : null,
