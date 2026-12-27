@@ -660,6 +660,9 @@ def test_pregame_workflow_waits_and_hands_over():
     text = path.read_text(encoding="utf-8")
     assert "--watch" in text and "handoff == 'true'" in text
     assert "timeout-minutes: 345" in text  # GitHub stops jobs at 6 hours
+    # The public log prints env values, so starters must come from the event file instead.
+    assert "STARTERS: ${{" not in text
+    assert text.count(".inputs.starters") == 2
 
 
 def test_air_neutral_baseline_recovers_neutral_movement():

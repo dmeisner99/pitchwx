@@ -75,10 +75,11 @@ jobs:
         env:
           REQUESTED_DATE: ${{ inputs.date }}
           REPORT_ALL: ${{ inputs.all }}
-          STARTERS: ${{ inputs.starters }}
+        # Starters are read from the event file, because this public log prints every env value.
         run: |
+          starters="$(jq -r '.inputs.starters // ""' "${GITHUB_EVENT_PATH}")"
           echo "day=${REQUESTED_DATE:-$(TZ=America/Santo_Domingo date +%F)}" >> "${GITHUB_OUTPUT}"
-          if [ "${REPORT_ALL}" = "true" ] || [ -n "${STARTERS}" ]; then
+          if [ "${REPORT_ALL}" = "true" ] || [ -n "${starters}" ]; then
             echo "watch=false" >> "${GITHUB_OUTPUT}"
           else
             echo "watch=true" >> "${GITHUB_OUTPUT}"
@@ -96,14 +97,13 @@ jobs:
         env:
           DAY: ${{ steps.mode.outputs.day }}
           WATCH: ${{ steps.mode.outputs.watch }}
-          STARTERS: ${{ inputs.starters }}
         run: |
           set -euo pipefail
           args=(--date "${DAY}" --data "${PITCHWX_DATA_DIR}")
           if [ "${WATCH}" = "true" ]; then
             args+=(--watch --sent-file pregame_sent.json)
           else
-            args+=(--all --starters "${STARTERS}")
+            args+=(--all --starters "$(jq -r '.inputs.starters // ""' "${GITHUB_EVENT_PATH}")")
           fi
           python -u scripts/lidom_pregame.py "${args[@]}"
       - name: Remember which games were reported
