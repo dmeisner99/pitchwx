@@ -1,7 +1,6 @@
 """Run the bullpen screen's JavaScript rules in Node on synthetic game logs."""
 
 import json
-import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -9,14 +8,14 @@ from pathlib import Path
 import pytest
 
 PAGE = Path(__file__).resolve().parents[1] / "dashboard" / "bullpen.html"
+CORE = PAGE.with_name("lidom-core.js")
 NODE = shutil.which("node")
 
 pytestmark = pytest.mark.skipif(NODE is None, reason="Node is not installed")
 
 
 def run_core(expression: str, payload=None):
-    html = PAGE.read_text(encoding="utf-8")
-    core = re.search(r'<script id="core">(.*?)</script>', html, re.S).group(1)
+    core = CORE.read_text(encoding="utf-8")
     script = f"{core}\nconst input = {json.dumps(payload)};\n" \
              f"console.log(JSON.stringify({expression}));"
     done = subprocess.run([NODE, "-e", script], capture_output=True, text=True, check=True)
@@ -87,6 +86,6 @@ def test_team_need_run_length_and_budget():
 
 
 def test_page_asks_for_round_robin_games_and_holds_no_keys():
-    html = PAGE.read_text(encoding="utf-8")
+    html = PAGE.read_text(encoding="utf-8") + CORE.read_text(encoding="utf-8")
     assert "gameType=[R,L,W]" in html  # the API's default is regular season only
     assert "DEEPSEEK" not in html and "api_key" not in html.lower()

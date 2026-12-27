@@ -143,6 +143,8 @@ than letting a PR grow. Tag items as `[feature]`, `[bug]`, `[tech debt]`, `[test
   harness and publish calibration/decision-value results.
 - [ ] `[feature]` Expand the rotation planner to multi-day optimization coupling starter
   rest, travel, bullpen availability, and forecast uncertainty.
+- [x] `[feature]` Ship a live page and Slack alerts for LIDOM games (`dashboard/live.html`,
+  `scripts/lidom_live.py`).
 - [ ] `[feature]` Ship a live dashboard/API and alerting for in-game bullpen decisions
   using on-site observations and forecast updates.
 - [ ] `[feature]` Extend the matchup model to a hierarchical batter/pitcher model and

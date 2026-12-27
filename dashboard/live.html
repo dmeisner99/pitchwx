@@ -1,0 +1,504 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LIDOM live</title>
+<!--
+  Follows a LIDOM game from the viewer's own browser: MLB Stats API for the game, Iowa State's
+  copy of the airport weather reports (METAR) for the air. Nothing from MLB is stored in this
+  repository; finished games are summarized in the viewer's browser storage.
+  MLB's terms allow individual, non-commercial, non-bulk use:
+  http://gdx.mlb.com/components/copyright.txt
+-->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..100,400..700&display=swap">
+<style>
+:root {
+  --ground: #e8edf3; --board: #ffffff; --ink: #14233b; --soft: #4d5c74; --line: #c9d3df;
+  --rested: #1a7347; --worked: #9a5b00; --down: #b02a20; --trace: #2a65ad; --fill: #eef2f7;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ground: #101b2d; --board: #18263c; --ink: #eaf0f8; --soft: #a9b7cb; --line: #32445f;
+    --rested: #5cc48d; --worked: #e3a548; --down: #f08a7f; --trace: #7fabdf; --fill: #22324b;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--ground); color: var(--ink);
+  font: 400 16px/1.45 Archivo, "Helvetica Neue", Arial, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+main { max-width: 64rem; margin: 0 auto; padding: 1rem 1rem 3rem; }
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: 3px solid var(--trace); outline-offset: 2px; }
+.top { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; }
+h1 { font-size: 1.5rem; line-height: 1.1; white-space: nowrap; font-stretch: 80%; font-weight: 700; margin: 0; }
+.plain { background: none; border: 0; padding: .6rem .25rem; text-decoration: underline;
+  text-underline-offset: 3px; }
+.games { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; margin: .5rem 0 .75rem; }
+.pick { background: var(--board); border: 1px solid var(--line); text-align: left;
+  padding: .5rem .625rem; min-height: 44px; }
+.pick[aria-pressed="true"] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.pick span { display: flex; justify-content: space-between; font-weight: 600; font-stretch: 88%; }
+.pick small { display: block; color: var(--soft); font-size: .8125rem; }
+.board { background: var(--board); padding: .875rem; margin: 0 0 .75rem; }
+.arm, .pen { border-top: 5px solid var(--team); }
+h2 { font-size: 1.25rem; font-stretch: 82%; line-height: 1.2; margin: 0; }
+h3 { font-size: 1rem; margin: 1.25rem 0 .25rem; display: flex; align-items: center; gap: .5rem; }
+h3 svg, .flag svg { flex: none; }
+.sub { color: var(--soft); font-size: .875rem; margin: .125rem 0 0; }
+.say { margin: .5rem 0 0; }
+.scale { display: block; width: 100%; max-width: 27rem; height: auto; margin: .75rem 0 .25rem; }
+.scale text, .trace text { font-size: 12px; fill: var(--soft); }
+.trace { display: block; width: 100%; max-width: 27rem; height: auto; margin: .625rem 0 .125rem; }
+.flag { display: flex; gap: .5rem; align-items: baseline; margin: .5rem 0 0; font-weight: 600; }
+.flag svg { position: relative; top: 1px; }
+table { width: 100%; border-collapse: collapse; margin-top: .625rem; }
+th { font-weight: 400; font-size: .8125rem; color: var(--soft); text-align: right; padding: 0 0 .25rem .5rem; }
+td { border-top: 1px solid var(--line); padding: .4rem 0 .4rem .5rem; text-align: right;
+  vertical-align: top; white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; padding-left: 0; white-space: normal; }
+td small { display: block; color: var(--soft); font-size: .8125rem; }
+.who { font-weight: 600; font-stretch: 88%; line-height: 1.2; }
+.note { border-left: 4px solid var(--trace); padding: .5rem .75rem; background: var(--board);
+  margin: 0 0 .75rem; font-size: .9375rem; }
+details summary { cursor: pointer; padding: .5rem 0; font-weight: 600; }
+.foot { color: var(--soft); font-size: .875rem; margin-top: 1rem; }
+.foot p { margin: 0 0 .5rem; }
+.foot a { color: inherit; }
+@media (min-width: 48rem) {
+  main { padding-top: 1.5rem; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; align-items: start; }
+  .board { padding: 1.125rem; }
+}
+</style>
+</head>
+<body>
+<main id="app"></main>
+<script src="lidom-core.js"></script>
+<script>
+const API = "https://statsapi.mlb.com/api/v1/";
+const METAR = "https://mesonet.agron.iastate.edu/json/current.py?network=DO__ASOS&station=";
+const FEED_FIELDS = "metaData,wait,gameData,status,detailedState,abstractGameState,liveData,plays,allPlays,currentPlay," +
+  "about,halfInning,inning,matchup,pitcher,id,fullName,pitchHand,code,playEvents,isPitch,details,type,pitchData," +
+  "startSpeed,breaks,breakHorizontal,breakVerticalInduced,linescore,currentInning,inningState,outs,teams,home,away,runs";
+const POLL = 15000, SLOW = 60000, AIR_EVERY = 300000, SCORES_EVERY = 60000;
+const HISTORY = 24; // recent games read once to learn how much each pitcher's pitches move
+const ROWS = 8;
+
+const TEXT = {
+  en: {
+    title: "LIDOM live", other: "Español", locale: "en-US", loading: "Loading today's games…",
+    none: "No LIDOM games today.", next: (d) => `Next games: ${d}.`,
+    failed: "Couldn't reach MLB's stats service. Trying again in a minute.",
+    awakeOn: "Screen stays on", awakeOff: "Keep screen on",
+    first: (t) => `First pitch ${t}`, over: "Final", inning: { Top: "Top", Middle: "Middle", Bottom: "Bottom", End: "End" },
+    outs: (n) => `${n} out${n === 1 ? "" : "s"}`,
+    air: "Air right now", thin: "thinner", dense: "denser",
+    airHead: (p, dense) => `${p}% ${dense ? "denser" : "thinner"} than a usual game here`,
+    airSame: "About the same as a usual game here",
+    airMeans: (p, inch, ft, dense) => `Pitches move about ${p}% ${dense ? "more" : "less"}: ${inch} in on a fastball that moves 20. Long fly balls carry about ${ft} ft ${dense ? "less" : "farther"}.`,
+    scaleLow: "thinnest this season", scaleHigh: "densest", usual: "usual", now: "now",
+    from: (s, t, m) => `From ${s} airport, ${t} (${m} min ago)`, old: "That report is old; the airport may have stopped reporting.",
+    weather: (f, d) => `${f}°F, dew point ${d}°F.`, noAir: "The airport weather report isn't available right now.",
+    calm: "Wind calm.", windOnly: (w) => `Wind ${w} mph.`,
+    wind: { out_center: "out to center", out_right: "out to right", out_left: "out to left", cross_right: "across toward right",
+      cross_left: "across toward left", in_left: "in from left", in_right: "in from right", in_center: "in from center" },
+    windIs: (w, k) => `Wind ${w} mph, ${k}.`,
+    pitches: (n) => `${n} pitch${n === 1 ? "" : "es"}`, onMound: "pitching now", notYet: "No pitches yet",
+    waiting: "The starter shows up here with his first pitch.",
+    types: { FF: "Four-seam", SI: "Sinker", FC: "Cutter", SL: "Slider", ST: "Sweeper", SV: "Slurve", CU: "Curve", KC: "Knuckle curve", CS: "Slow curve", CH: "Change", FS: "Splitter", FO: "Forkball", KN: "Knuckleball" },
+    seasonLine: (v) => `Thin line: season ${v}`, each: (k) => `${k} speed tonight, mph`,
+    fading: (d, a, b) => `Down ${d} mph from how he started: ${a}, now ${b}.`,
+    light: (d, a, b) => `${d} mph below his season average: usually ${a}, now ${b}.`,
+    flat: (d, a, b) => `Moving ${d} in less than usual: usually ${a}, now ${b}.`,
+    cost: (n) => `In MLB, hitters gained about ${n} points of wOBA in this spot.`,
+    holding: (k, b, a) => a ? `${k} holding: ${b} for his last five, ${a} this season.` : `${k} at ${b} for his last five.`,
+    early: (k) => `Fewer than five ${k ? k.toLowerCase() + "s" : "fastballs"} so far.`,
+    thPitch: "Pitch", thSpeed: "Speed", thMove: "Movement", thAir: "Air", vs: (s) => `${s} vs season`, vsMove: (s) => `${s} vs expected`,
+    inch: (x) => `${x} in`, learning: "Reading recent games to learn how much his pitches move…",
+    effect: { more: { true: "Air helps", false: "Air hurts" }, little: { true: "Air helps a little", false: "Air hurts a little" }, same: { true: "Air about normal", false: "Air about normal" } },
+    effectLong: { more: { true: "Tonight's air helps him", false: "Tonight's air hurts him" }, little: { true: "Tonight's air helps him a little", false: "Tonight's air hurts him a little" }, same: { true: "Tonight's air is about what he's used to", false: "Tonight's air is about what he's used to" } },
+    onHis: (x, k) => `${x} in on his ${k.toLowerCase()}`, newArm: "No LIDOM games to compare",
+    pen: (t) => `${t} bullpen`, left: (n, p) => `${n} rested reliever${n === 1 ? "" : "s"} left, good for about ${p} pitches at one normal outing each.`,
+    thrown: (n, need) => `The bullpen has thrown ${n} tonight and usually throws ${need} a game.`,
+    groups: { rested: "Rested", worked: "Worked yesterday", down: "Likely down", used: "Used tonight" },
+    why: { worked: "20 pitches or fewer yesterday. Used again 25% of the time.", down: "Two days in a row or a heavy load. Used only 7% of the time." },
+    usually: (n) => `usually ${n}`, few: "under 3 relief outings", sv: (n) => `${n} SV`, hld: (n) => `${n} HLD`,
+    more: (n) => `Show ${n} more`, thArm: "Reliever", thAirArm: "Tonight's air",
+    foot: "Air compares the latest airport report with the air each pitcher has thrown in this season. Denser air means more movement. It's a small effect here: a few tenths of an inch.",
+    foot2: "Speed and movement flags use the last five main fastballs and rules tested on 907,626 MLB plate appearances. Game data: MLB Stats API. Weather: airport METARs through Iowa State University. All loaded by your browser.",
+    bullpen: "Five-day bullpen view",
+  },
+  es: {
+    title: "LIDOM en vivo", other: "English", locale: "es-DO", loading: "Cargando los juegos de hoy…",
+    none: "Hoy no hay juegos de LIDOM.", next: (d) => `Próximos juegos: ${d}.`,
+    failed: "No se pudo conectar con las estadísticas de MLB. Se intentará de nuevo en un minuto.",
+    awakeOn: "Pantalla fija", awakeOff: "No apagar pantalla",
+    first: (t) => `Primer lanzamiento ${t}`, over: "Final", inning: { Top: "Alta", Middle: "Mitad", Bottom: "Baja", End: "Fin" },
+    outs: (n) => `${n} out${n === 1 ? "" : "s"}`,
+    air: "El aire ahora", thin: "menos denso", dense: "más denso",
+    airHead: (p, dense) => `${p}% ${dense ? "más" : "menos"} denso que en un juego normal aquí`,
+    airSame: "Casi igual que en un juego normal aquí",
+    airMeans: (p, inch, ft, dense) => `Los lanzamientos se mueven un ${p}% ${dense ? "más" : "menos"}: ${inch} pulg. en una recta que se mueve 20. Los elevados largos vuelan ${ft} ${ft === 1 ? "pie" : "pies"} ${dense ? "menos" : "más"}.`,
+    scaleLow: "menos denso del año", scaleHigh: "más denso", usual: "normal", now: "ahora",
+    from: (s, t, m) => `Aeropuerto ${s}, ${t} (hace ${m} min)`, old: "Ese reporte es viejo; puede que el aeropuerto haya dejado de reportar.",
+    weather: (f, d) => `${f}°F, punto de rocío ${d}°F.`, noAir: "El reporte del aeropuerto no está disponible ahora.",
+    calm: "Sin viento.", windOnly: (w) => `Viento de ${w} mph.`,
+    wind: { out_center: "hacia el jardín central", out_right: "hacia el derecho", out_left: "hacia el izquierdo", cross_right: "cruzado hacia la derecha",
+      cross_left: "cruzado hacia la izquierda", in_left: "desde el izquierdo", in_right: "desde el derecho", in_center: "desde el central" },
+    windIs: (w, k) => `Viento de ${w} mph ${k}.`,
+    pitches: (n) => `${n} lanzamiento${n === 1 ? "" : "s"}`, onMound: "lanzando ahora", notYet: "Sin lanzamientos",
+    waiting: "El abridor aparecerá aquí con su primer lanzamiento.",
+    types: { FF: "Recta", SI: "Sinker", FC: "Cortada", SL: "Slider", ST: "Sweeper", SV: "Slurve", CU: "Curva", KC: "Curva nudillo", CS: "Curva lenta", CH: "Cambio", FS: "Splitter", FO: "Forkball", KN: "Nudillos" },
+    seasonLine: (v) => `Línea fina: temporada ${v}`, each: (k) => `${k} hoy, mph`,
+    fading: (d, a, b) => `${d} mph menos que al empezar: ${a}, ahora ${b}.`,
+    light: (d, a, b) => `${d} mph por debajo de su promedio: normalmente ${a}, ahora ${b}.`,
+    flat: (d, a, b) => `Se mueve ${d} pulg. menos: normalmente ${a}, ahora ${b}.`,
+    cost: (n) => `En MLB, los bateadores ganaron unos ${n} puntos de wOBA en esta situación.`,
+    holding: (k, b, a) => a ? `${k} estable: ${b} en las últimas cinco, ${a} en la temporada.` : `${k} a ${b} en las últimas cinco.`,
+    early: (k) => `Menos de cinco lanzamientos de ${k ? k.toLowerCase() : "recta"} hasta ahora.`,
+    thPitch: "Lanzamiento", thSpeed: "Velocidad", thMove: "Movimiento", thAir: "Aire", vs: (s) => `${s} vs. año`, vsMove: (s) => `${s} vs. esperado`,
+    inch: (x) => `${x}″`, learning: "Leyendo juegos recientes para saber cuánto se mueven sus lanzamientos…",
+    effect: { more: { true: "El aire ayuda", false: "El aire perjudica" }, little: { true: "Ayuda un poco", false: "Perjudica un poco" }, same: { true: "Aire normal", false: "Aire normal" } },
+    effectLong: { more: { true: "El aire de hoy lo ayuda", false: "El aire de hoy lo perjudica" }, little: { true: "El aire de hoy lo ayuda un poco", false: "El aire de hoy lo perjudica un poco" }, same: { true: "El aire de hoy es casi el de siempre para él", false: "El aire de hoy es casi el de siempre para él" } },
+    onHis: (x, k) => `${x} pulg. en su ${k.toLowerCase()}`, newArm: "Sin juegos en LIDOM para comparar",
+    pen: (t) => `Bullpen: ${t}`, left: (n, p) => `Quedan ${n} relevistas descansados, para unos ${p} lanzamientos con una salida normal cada uno.`,
+    thrown: (n, need) => `El bullpen ha tirado ${n} hoy y suele tirar ${need} por juego.`,
+    groups: { rested: "Descansados", worked: "Lanzaron ayer", down: "Casi descartados", used: "Usados hoy" },
+    why: { worked: "20 lanzamientos o menos ayer. Vuelven a lanzar el 25% de las veces.", down: "Dos días seguidos o mucha carga. Usados solo el 7% de las veces." },
+    usually: (n) => `suele tirar ${n}`, few: "menos de 3 relevos", sv: (n) => `${n} SV`, hld: (n) => `${n} HLD`,
+    more: (n) => `Ver ${n} más`, thArm: "Relevista", thAirArm: "Aire de hoy",
+    foot: "El aire compara el último reporte del aeropuerto con el aire en que cada lanzador ha tirado este año. Más densidad es más movimiento. Aquí el efecto es pequeño: unas décimas de pulgada.",
+    foot2: "Las alertas usan las últimas cinco rectas principales y reglas probadas con 907,626 turnos de MLB. Datos del juego: MLB Stats API. Clima: METAR de aeropuertos a través de Iowa State University. Todo lo carga su navegador.",
+    bullpen: "Bullpen de los últimos cinco días",
+  },
+};
+
+const app = document.getElementById("app");
+const S = { lang: "en", day: null, games: [], pk: null, status: "loading", air: null, metar: {}, feeds: {}, pens: {}, season: {}, moves: {}, learned: {}, scores: {}, awake: null, open: {}, team: null };
+try { S.lang = localStorage.getItem("lang") || (navigator.language.startsWith("es") ? "es" : "en"); } catch { /* storage off */ }
+const T = () => TEXT[S.lang];
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Santo_Domingo" });
+const clock = (d) => new Date(d).toLocaleTimeString(T().locale, { timeZone: "America/Santo_Domingo", hour: "numeric", minute: "2-digit" });
+const signed = (x, d = 1) => { const s = Math.abs(x).toFixed(d); return Number(s) === 0 ? s : (x > 0 ? "+" : "−") + s; };
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function json(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`${r.status} ${url.slice(0, 80)}`);
+  return r.json();
+}
+const get = (path) => json(API + path);
+const game = () => S.games.find((g) => g.pk === S.pk);
+const parkAir = () => S.air.parks[S.venues[S.pk]];
+
+/* ---- Loading ---- */
+async function loadGames() {
+  const j = await get(`schedule?sportId=17&leagueId=${LEAGUE}&date=${S.day}&hydrate=linescore&fields=dates,date,games,gamePk,gameDate,status,detailedState,abstractGameState,teams,home,away,team,id,score,venue,linescore,currentInning,inningState`);
+  const list = (j.dates || []).flatMap((d) => d.games);
+  S.venues = Object.fromEntries(list.map((g) => [g.gamePk, g.venue.id]));
+  S.scores = Object.fromEntries(list.map((g) => [g.gamePk, g]));
+  S.games = list.filter((g) => TEAMS[g.teams.home.team.id] && !/Postponed|Cancel/.test(g.status.detailedState))
+    .map((g) => ({ pk: g.gamePk, start: g.gameDate, home: g.teams.home.team.id, away: g.teams.away.team.id }));
+}
+async function loadMetar() {
+  const park = parkAir();
+  for (const id of park.stations) {
+    try {
+      const o = (await json(METAR + id)).last_ob;
+      const ob = { id, at: o.utc_valid, f: o["airtemp[F]"], dew: o["dewpointtemp[F]"], alt: o["altimeter[in]"], kt: o["windspeed[kt]"], deg: o["winddirection[deg]"] };
+      if ([ob.f, ob.dew, ob.alt].every((x) => typeof x === "number")) {
+        ob.rho = airDensity(ob.f, ob.dew, ob.alt, park.elevation_ft);
+        S.metar[S.pk] = ob;
+        if (Date.now() - Date.parse(ob.at) < 90 * 60000) return; // else try the backup airport
+      }
+    } catch (err) { console.warn(err); }
+  }
+}
+const readFeed = (pk) => json(`https://statsapi.mlb.com/api/v1.1/game/${pk}/feed/live?fields=${FEED_FIELDS}`);
+async function loadFeed() {
+  const pk = S.pk;
+  S.feeds[pk] = await readFeed(pk);
+}
+async function loadSeason(ids) {
+  const need = ids.filter((id) => !S.season[id]);
+  if (!need.length) return;
+  const j = await get(`people?personIds=${need.join(",")}&hydrate=stats(group=[pitching],type=[pitchArsenal],season=${seasonOf(S.day)},sportId=17)&fields=people,id,stats,splits,stat,count,averageSpeed,type,code`);
+  for (const p of j.people || []) {
+    S.season[p.id] = {};
+    for (const sp of (p.stats || []).flatMap((b) => b.splits || [])) S.season[p.id][sp.stat.type.code] = { n: sp.stat.count, mph: sp.stat.averageSpeed };
+  }
+}
+/* Read recent finished games once and keep only averages per pitcher, in this browser. */
+async function learnMoves(teams) {
+  const key = teams.join("-");
+  if (S.learned[key]) return;
+  S.learned[key] = "reading";
+  const want = new Map();
+  for (const id of teams) {
+    for (const p of S.pens[id].people) {
+      if (!S.pens[id].now.has(p.id) && !S.pens[id].joined.has(p.id)) continue;
+      for (const r of gameRows(p).filter((x) => x.league === LEAGUE && x.date < S.day).slice(-4)) want.set(r.pk, r.date);
+    }
+  }
+  // Games by tonight's pitchers come first, then the most recent.
+  const pitched = new Set(livePitches(S.feeds[S.pk] || {}).map((r) => r.pid)), first = new Set();
+  for (const p of teams.flatMap((id) => S.pens[id].people)) {
+    if (pitched.has(p.id)) for (const r of gameRows(p).filter((x) => x.league === LEAGUE && x.date < S.day).slice(-4)) first.add(r.pk);
+  }
+  const pks = [...want].sort((a, b) => first.has(b[0]) - first.has(a[0]) || (a[1] < b[1] ? 1 : -1)).slice(0, HISTORY).map((x) => x[0]);
+  const all = S.sums ||= {};
+  const seen = S.read ||= new Set();
+  for (const pk of pks) {
+    if (seen.has(pk)) continue;
+    seen.add(pk);
+    let sums = null;
+    try { sums = JSON.parse(localStorage.getItem("moves1-" + pk)); } catch { /* storage off */ }
+    if (!sums) {
+      try {
+        sums = addMoves({}, livePitches(await readFeed(pk)), S.air.games[pk], S.air.ref);
+        try { localStorage.setItem("moves1-" + pk, JSON.stringify(sums)); } catch { /* storage off or full */ }
+      } catch (err) { console.warn(err); continue; }
+      await wait(400);
+    }
+    for (const [pid, types] of Object.entries(sums)) {
+      for (const [k, t] of Object.entries(types)) {
+        const x = (all[pid] ||= {})[k] ||= { n: 0, sum: 0 };
+        x.n += t.n; x.sum += t.sum;
+      }
+    }
+    S.moves = Object.fromEntries(Object.entries(all).map(([pid, m]) => [pid, finishMoves(m)]));
+    render();
+  }
+  S.learned[key] = "done";
+  render();
+}
+
+/* ---- Drawing ---- */
+const MARK = {
+  rested: '<svg width="14" height="14" aria-hidden="true"><circle cx="7" cy="7" r="6.5" fill="var(--rested)"/></svg>',
+  worked: '<svg width="14" height="14" aria-hidden="true"><path d="M7 .5 13.7 13.5H.3z" fill="var(--worked)"/></svg>',
+  down: '<svg width="14" height="14" aria-hidden="true"><rect x="1" y="1" width="12" height="12" fill="var(--down)"/></svg>',
+  used: '<svg width="14" height="14" aria-hidden="true"><circle cx="7" cy="7" r="5.5" fill="none" stroke="var(--soft)" stroke-width="2"/></svg>',
+};
+function gameState(g) {
+  const s = S.scores[g.pk], t = T(), f = (S.feeds[g.pk] || {}).liveData, line = (f && f.linescore) || s.linescore || {};
+  if (s.status.abstractGameState === "Final") return t.over;
+  if (s.status.abstractGameState !== "Live" || !line.currentInning) return t.first(clock(g.start));
+  return `${t.inning[line.inningState] || ""} ${line.currentInning}` + (line.outs !== undefined && line.outs < 3 ? `, ${t.outs(line.outs)}` : "");
+}
+function runs(g, side) {
+  const f = (S.feeds[g.pk] || {}).liveData, line = f && f.linescore && f.linescore.teams;
+  const n = line && line[side] && line[side].runs !== undefined ? line[side].runs : S.scores[g.pk].teams[side].score;
+  return n ?? "";
+}
+function airView() {
+  const t = T(), park = parkAir(), ob = S.metar[S.pk];
+  if (!ob) return `<section class="board"><h2>${t.air}</h2><p class="say">${t.noAir}</p></section>`;
+  const pct = (ob.rho / park.mean - 1) * 100, p = Math.abs(pct).toFixed(1), dense = pct > 0;
+  const lo = Math.min(park.low, ob.rho), hi = Math.max(park.high, ob.rho), x = (r) => 10 + 340 * (r - lo) / (hi - lo);
+  const age = Math.max(0, Math.round((Date.now() - Date.parse(ob.at)) / 60000)), mph = Math.round(ob.kt * 1.15078);
+  const key = windKey(ob.deg, mph, park.cf_deg);
+  const wind = !mph ? t.calm : key ? t.windIs(mph, t.wind[key]) : t.windOnly(mph);
+  const nx = x(ob.rho), ux = x(park.mean), close = Math.abs(nx - ux) < 52;
+  return `<section class="board"><p class="sub">${t.air}, ${esc(park.name)}</p>
+    <h2>${p === "0.0" ? t.airSame : t.airHead(p, dense)}</h2>
+    <svg class="scale" viewBox="0 0 360 58" role="img" aria-label="${p}% ${dense ? t.dense : t.thin}">
+      <rect x="10" y="24" width="340" height="8" fill="var(--fill)"/>
+      <line x1="${ux}" x2="${ux}" y1="19" y2="37" stroke="var(--soft)" stroke-width="2"/>
+      <circle cx="${nx}" cy="28" r="8" fill="var(--trace)" stroke="var(--board)" stroke-width="2"/>
+      <text x="${Math.min(Math.max(nx, 24), 336)}" y="13" text-anchor="middle" style="fill:var(--ink);font-weight:600">${t.now}</text>
+      ${close ? "" : `<text x="${ux}" y="13" text-anchor="middle">${t.usual}</text>`}
+      <text x="10" y="53">${t.scaleLow}</text><text x="350" y="53" text-anchor="end">${t.scaleHigh}</text>
+    </svg>
+    ${p === "0.0" ? "" : `<p class="say">${t.airMeans(p, (Math.abs(pct) * .2).toFixed(1), Math.round(Math.abs(pct) * 1.56), dense)}</p>`}
+    <p class="say">${wind} ${t.weather(Math.round(ob.f), Math.round(ob.dew))}</p>
+    <p class="sub">${t.from(S.air.stations[ob.id], clock(ob.at), age)}.${age > 100 ? " " + t.old : ""}</p></section>`;
+}
+function trace(w) {
+  const v = w.speeds;
+  if (v.length < LIVE.window) return "";
+  const t = T(), ref = w.seasonMph, all = ref ? [...v, ref] : v;
+  const lo = Math.floor(Math.min(...all) - .5), hi = Math.ceil(Math.max(...all) + .5);
+  const W = 360, H = 118, L = 30, R = 8, x = (i) => L + (W - L - R) * (v.length === 1 ? .5 : i / (v.length - 1)), y = (s) => 8 + (H - 30) * (hi - s) / (hi - lo);
+  const roll = v.map((_, i) => (i >= 4 ? mean(v.slice(i - 4, i + 1)) : null));
+  const path = roll.map((s, i) => (s === null ? "" : `${roll[i - 1] == null ? "M" : "L"}${x(i).toFixed(1)} ${y(s).toFixed(1)}`)).join("");
+  return `<svg class="trace" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(t.each(t.types[w.type]))}">
+    <text x="0" y="${y(hi) + 10}">${hi}</text><text x="0" y="${y(lo)}">${lo}</text>
+    ${ref ? `<line x1="${L}" x2="${W - R}" y1="${y(ref)}" y2="${y(ref)}" stroke="var(--soft)" stroke-width="1"/>` : ""}
+    ${v.map((s, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(s).toFixed(1)}" r="3" fill="var(--trace)" opacity=".45"/>`).join("")}
+    <path d="${path}" fill="none" stroke="var(--trace)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+    <text x="${L}" y="${H - 4}">${esc(t.each(t.types[w.type]))}${ref ? ". " + t.seasonLine(ref.toFixed(1)) : ""}</text></svg>`;
+}
+const personOf = (pid) => Object.values(S.pens).flatMap((p) => p.people).find((p) => p.id === pid);
+function effectOf(pid) {
+  const person = personOf(pid), ob = S.metar[S.pk];
+  if (!person || !ob) return null;
+  return airEffect(ob.rho, usualAir(person, S.day, S.air.games), S.moves[pid], S.air.ref);
+}
+/* Who is pitching for one side in the current plate appearance, if that side is in the field. */
+function onMound(side) {
+  const plays = ((S.feeds[S.pk] || {}).liveData || {}).plays, cur = plays && plays.currentPlay;
+  return cur && cur.about && cur.matchup && cur.about.halfInning === (side === "home" ? "top" : "bottom") ? cur.matchup.pitcher : null;
+}
+function armView(side, rows) {
+  const t = T(), g = game(), team = g[side], used = usedTonight(rows, side);
+  const style = `style="--team:${TEAMS[team].color}"`;
+  const up = onMound(side), last = used[used.length - 1];
+  const p = up && !(last && last.pid === up.id) ? { pid: up.id, name: up.fullName, hand: "", pitches: 0 } : last;
+  if (!p) return `<section class="board arm" ${style}><p class="sub">${TEAMS[team].name}</p><h2>${t.notYet}</h2><p class="say">${t.waiting}</p></section>`;
+  const mine = rows.filter((r) => r.pid === p.pid), season = S.season[p.pid] || {}, moves = S.moves[p.pid] || {}, ob = S.metar[S.pk], rho = ob && ob.rho;
+  const w = fastballWatch(mine, season, moves, rho, S.air.ref), kind = w.type ? t.types[w.type] : null;
+  const live = S.scores[S.pk].status.abstractGameState === "Live";
+  const says = { fading: () => t.fading((w.startMph - w.nowMph).toFixed(1), w.startMph.toFixed(1), w.nowMph.toFixed(1)), light: () => t.light((w.seasonMph - w.nowMph).toFixed(1), w.seasonMph.toFixed(1), w.nowMph.toFixed(1)), flat: () => t.flat((w.usualIn - w.nowIn).toFixed(1), w.usualIn.toFixed(1), w.nowIn.toFixed(1)) };
+  const status = w.flags.length
+    ? w.flags.map((k) => `<p class="flag">${MARK.down}<span>${kind}: ${says[k]()}</span></p>`).join("") + `<p class="sub">${t.cost(Math.max(...w.flags.map((k) => LIVE.cost[k])))}</p>`
+    : w.nowMph === null ? `<p class="say">${t.early(kind)}</p>` : `<p class="flag">${MARK.rested}<span>${t.holding(kind, w.nowMph.toFixed(1), w.seasonMph && w.seasonMph.toFixed(1))}</span></p>`;
+  const kinds = [...new Set(mine.map((r) => r.type).filter(Boolean))].map((k) => ({ k, r: mine.filter((x) => x.type === k) })).sort((a, b) => b.r.length - a.r.length);
+  const usual = personOf(p.pid) && usualAir(personOf(p.pid), S.day, S.air.games);
+  const table = kinds.length ? `<table><thead><tr><th scope="col">${t.thPitch}</th><th scope="col">${t.thSpeed}</th><th scope="col">${t.thMove}</th><th scope="col">${t.thAir}</th></tr></thead><tbody>` + kinds.map(({ k, r }) => {
+    const v = mean(r.map((x) => x.mph).filter((x) => x !== null)), m = mean(r.map((x) => x.inches).filter((x) => x !== null));
+    const b = moves[k] && moves[k].n >= 10 ? moves[k].inches : null, expect = b && rho ? b * rho / S.air.ref : b;
+    const size = b ?? (r.length >= 5 ? m : null);
+    return `<tr><td><span class="who">${t.types[k] || k}</span><small>${t.pitches(r.length)}</small></td>` +
+      `<td>${v === null ? "" : v.toFixed(1)}${v !== null && r.length >= 3 && season[k] && season[k].n >= 10 ? `<small>${t.vs(signed(v - season[k].mph))}</small>` : ""}</td>` +
+      `<td>${m === null ? "" : t.inch(m.toFixed(1))}${m !== null && r.length >= 3 && expect ? `<small>${t.vsMove(signed(m - expect))}</small>` : ""}</td>` +
+      `<td>${size && rho && usual ? t.inch(signed(size * (rho - usual) / S.air.ref)) : ""}</td></tr>`;
+  }).join("") + "</tbody></table>" : "";
+  const e = effectOf(p.pid);
+  const air = e ? `<p class="say"><b>${t.effectLong[e.size][e.helps]}</b>${e.type ? `: ${t.onHis(signed(e.inches), t.types[e.type] || e.type)}` : ` (${signed(e.pct)}%)`}.</p>` : "";
+  return `<section class="board arm" ${style}><p class="sub">${TEAMS[team].name}${live && up ? `, ${t.onMound}` : ""}</p>
+    <h2>${esc(p.name)}</h2><p class="sub">${p.hand ? p.hand + "HP, " : ""}${t.pitches(p.pitches)}</p>
+    ${status}${trace(w)}${air}${table}${S.learned[[g.away, g.home].join("-")] === "reading" && !S.moves[p.pid] ? `<p class="sub">${t.learning}</p>` : ""}</section>`;
+}
+function airTag(pid) {
+  const t = T(), e = effectOf(pid);
+  if (!e) return `<small>${t.newArm}</small>`;
+  const color = e.size === "same" ? "" : ` style="color:var(--${e.helps ? "rested" : "worked"})"`;
+  const detail = e.type ? t.onHis(signed(e.inches), t.types[e.type] || e.type) : signed(e.pct) + "%";
+  return `<span class="who"${color}>${t.effect[e.size][e.helps]}</span><small>${detail}</small>`;
+}
+function penView(side, rows) {
+  const t = T(), team = game()[side], pen = S.pens[team];
+  if (!pen) return "";
+  const arms = pen.people.filter((p) => pen.now.has(p.id) || pen.joined.has(p.id)).map((p) => {
+    const j = pen.joined.get(p.id);
+    return armFacts(p, S.day, j && j.date <= S.day ? j : null);
+  }).filter((a) => !(a.joined && a.joined.from > S.day));
+  const used = usedTonight(rows, side), out = new Set(used.map((u) => u.pid)), up = onMound(side);
+  if (up) out.add(up.id);
+  const b = teamBudget(arms.filter((a) => !out.has(a.id)), usualNeed(pen.people, team, S.day), 1);
+  const relief = used.slice(1).reduce((s, u) => s + u.pitches, 0);
+  const row = (a) => {
+    const info = [a.hand && a.hand + "HP", a.usual === null ? t.few : t.usually(Math.round(a.usual)), a.saves ? t.sv(a.saves) : "", a.holds ? t.hld(a.holds) : ""].filter(Boolean).join(", ");
+    return `<tr><td><span class="who">${esc(a.name)}</span><small>${info}</small></td><td>${airTag(a.id)}</td></tr>`;
+  };
+  const table = (list) => `<table><thead><tr><th scope="col">${t.thArm}</th><th scope="col">${t.thAirArm}</th></tr></thead><tbody>${list.map(row).join("")}</tbody></table>`;
+  const group = (k) => {
+    const list = b[k];
+    if (!list.length) return "";
+    const cut = list.length > ROWS + 2 ? ROWS : list.length, id = team + k;
+    return `<h3>${MARK[k]}${t.groups[k]} (${list.length})</h3>${t.why[k] ? `<p class="sub">${t.why[k]}</p>` : ""}${table(list.slice(0, cut))}` +
+      (cut < list.length ? `<details data-id="${id}" ${S.open[id] ? "open" : ""}><summary>${t.more(list.length - cut)}</summary>${table(list.slice(cut))}</details>` : "");
+  };
+  return `<section class="board pen" style="--team:${TEAMS[team].color}"><h2>${t.pen(TEAMS[team].short)}</h2>
+    <p class="say">${t.left(b.rested.length, b.restedPitches)} ${t.thrown(relief, b.need)}</p>
+    ${group("rested")}${group("worked")}${group("down")}
+    ${used.length ? `<h3>${MARK.used}${t.groups.used} (${used.length})</h3><p class="say">${used.map((u) => `${esc(u.name)}, ${t.pitches(u.pitches)}`).join("<br>")}</p>` : ""}</section>`;
+}
+function render() {
+  const t = T();
+  document.documentElement.lang = S.lang;
+  let h = `<div class="top"><h1>${t.title}</h1><span>${"wakeLock" in navigator ? `<button class="plain" data-awake aria-pressed="${Boolean(S.awake)}">${S.awake ? t.awakeOn : t.awakeOff}</button> ` : ""}<button class="plain" data-lang>${t.other}</button></span></div>`;
+  if (S.status !== "ready") {
+    app.innerHTML = h + `<p class="note">${t[S.status]}${S.nextDay ? " " + t.next(new Date(S.nextDay + "T12:00:00Z").toLocaleDateString(t.locale, { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" })) : ""}</p>`;
+    return;
+  }
+  const rows = S.feeds[S.pk] ? livePitches(S.feeds[S.pk]) : [];
+  h += `<div class="games">` + S.games.map((g) => `<button class="pick" data-pk="${g.pk}" aria-pressed="${g.pk === S.pk}"><span><b>${TEAMS[g.away].short}</b><b>${runs(g, "away")}</b></span><span><b>${TEAMS[g.home].short}</b><b>${runs(g, "home")}</b></span><small>${gameState(g)}</small></button>`).join("") + "</div>";
+  if (S.trouble) h += `<p class="note">${t.failed}</p>`;
+  // The pitcher facing hitters now comes first.
+  const cur = ((S.feeds[S.pk] || {}).liveData || {}).plays, half = cur && cur.currentPlay && cur.currentPlay.about && cur.currentPlay.about.halfInning;
+  const order = half === "bottom" ? ["away", "home"] : ["home", "away"];
+  h += `<div class="two">${order.map((s) => armView(s, rows)).join("")}</div>${airView()}<div class="two">${order.map((s) => penView(s, rows)).join("")}</div>` +
+    `<div class="foot"><p>${t.foot}</p><p>${t.foot2}</p><p><a href="bullpen.html?date=${S.day}">${t.bullpen}</a></p></div>`;
+  app.innerHTML = h;
+}
+
+/* ---- Running ---- */
+async function openGame(pk) {
+  S.pk = pk;
+  const g = game(), teams = [g.away, g.home];
+  render();
+  const first = [loadFeed().catch(console.warn), loadMetar()];
+  for (const id of teams) if (!S.pens[id]) S.pens[id] = await loadPen(id, seasonOf(S.day));
+  await Promise.all(first);
+  await loadSeason([...new Set(teams.flatMap((id) => S.pens[id].people.filter((p) => S.pens[id].now.has(p.id) || S.pens[id].joined.has(p.id)).map((p) => p.id)))]);
+  render();
+  learnMoves(teams).catch(console.warn);
+}
+async function loop() {
+  let scores = Date.now(), air = Date.now();
+  for (;;) {
+    const live = S.status === "ready" && (S.scores[S.pk] || { status: {} }).status.abstractGameState === "Live";
+    await wait(live ? POLL : SLOW);
+    if (document.hidden) continue;
+    try {
+      if (S.status !== "ready") { await start(); continue; }
+      if (Date.now() - scores >= SCORES_EVERY) { await loadGames(); scores = Date.now(); }
+      if (Date.now() - air >= AIR_EVERY) { await loadMetar(); air = Date.now(); }
+      if (live || S.scores[S.pk].status.abstractGameState !== "Preview") {
+        await loadFeed();
+        await loadSeason([...new Set(livePitches(S.feeds[S.pk]).map((r) => r.pid))]);
+      }
+      S.trouble = false;
+    } catch (err) { console.warn(err); S.trouble = true; }
+    render();
+  }
+}
+async function start() {
+  const asked = new URLSearchParams(location.search);
+  S.day = /^\d{4}-\d\d-\d\d$/.test(asked.get("date") || "") ? asked.get("date") : today();
+  S.air ||= await json("lidom-air.json");
+  await loadGames();
+  if (!S.games.length) {
+    S.status = "none";
+    S.nextDay = (await loadSchedule(S.day)).map((g) => g.date).filter((d) => d > S.day).sort()[0];
+    render();
+    return;
+  }
+  S.status = "ready";
+  const want = Number(asked.get("game"));
+  await openGame(S.games.some((g) => g.pk === want) ? want : (S.games.find((g) => S.scores[g.pk].status.abstractGameState === "Live") || S.games[0]).pk);
+}
+app.addEventListener("click", async (ev) => {
+  const b = ev.target.closest("button");
+  if (!b) return;
+  if ("lang" in b.dataset) {
+    S.lang = S.lang === "en" ? "es" : "en";
+    try { localStorage.setItem("lang", S.lang); } catch { /* storage off */ }
+    render();
+  } else if ("awake" in b.dataset) {
+    if (S.awake) { await S.awake.release(); S.awake = null; } else {
+      try { S.awake = await navigator.wakeLock.request("screen"); } catch (err) { console.warn(err); }
+    }
+    S.stayAwake = Boolean(S.awake);
+    render();
+  } else if (b.dataset.pk) openGame(Number(b.dataset.pk)).catch((err) => { console.warn(err); S.trouble = true; render(); });
+});
+app.addEventListener("toggle", (ev) => { if (ev.target.dataset.id) S.open[ev.target.dataset.id] = ev.target.open; }, true);
+document.addEventListener("visibilitychange", async () => {
+  if (!document.hidden && S.stayAwake) { try { S.awake = await navigator.wakeLock.request("screen"); } catch { S.awake = null; } }
+});
+render();
+start().catch((err) => { console.error(err); S.status = "failed"; render(); }).then(loop);
+</script>
+</body>
+</html>

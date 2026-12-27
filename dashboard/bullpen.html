@@ -101,134 +101,10 @@ summary { cursor: pointer; padding: .5rem 0; font-weight: 600; }
 <body>
 <main id="app" aria-live="polite"></main>
 
-<script id="core">
-/* Pure functions, tested in tests/test_bullpen_dashboard.py with Node. */
-const RULES = {
-  // Relievers with 5+ LIDOM outings, listed for the game, who had pitched in the past 14 days:
-  // 150 regular-season games through 2026-12-22. "used" of "listed" is how often a manager
-  // used a reliever in that spot.
-  workedMax: 20,       // 21+ pitches yesterday: likely down
-  twoDaysMax: 25,      // 26+ pitches two days ago: likely down
-  idleDays: 14,
-  used: { rested: [1227, 3249], worked: [190, 769], down: [25, 367] },
-  leagueOuting: 14,    // median relief outing, pitches
-  leagueNeed: 90,      // median relief pitches per team game
-};
-const LEAGUE = 131;
-const LIST = 10; // rows shown before "Show more"
-
-function addDays(iso, n) {
-  const d = new Date(iso + "T12:00:00Z");
-  d.setUTCDate(d.getUTCDate() + n);
-  return d.toISOString().slice(0, 10);
-}
-function daysBetween(a, b) {
-  return Math.round((Date.parse(b + "T12:00:00Z") - Date.parse(a + "T12:00:00Z")) / 864e5);
-}
-function median(xs) {
-  if (!xs.length) return null;
-  const s = [...xs].sort((a, b) => a - b), m = s.length >> 1;
-  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
-}
-/* Flatten one person from the people endpoint into game rows, one per game. */
-function gameRows(person) {
-  const rows = new Map();
-  for (const block of person.stats || []) {
-    for (const sp of block.splits || []) {
-      const s = sp.stat || {}, pk = sp.game && sp.game.gamePk;
-      rows.set(pk, {
-        pk, date: sp.date, team: sp.team && sp.team.id, league: sp.league && sp.league.id,
-        pitches: s.numberOfPitches || 0, start: (s.gamesStarted || 0) > 0,
-        saves: s.saves || 0, holds: s.holds || 0,
-      });
-    }
-  }
-  return [...rows.values()].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
-}
-/* Availability from pitches thrown one and two days ago. */
-function statusFor(yesterday, twoDaysAgo, pitchedYesterday, pitchedTwoDaysAgo) {
-  const y = pitchedYesterday ?? yesterday > 0, t = pitchedTwoDaysAgo ?? twoDaysAgo > 0;
-  if ((y && t) || yesterday > RULES.workedMax) return "down";
-  if (!y && twoDaysAgo > RULES.twoDaysMax) return "down";
-  return y ? "worked" : "rested";
-}
-/* Everything the screen needs about one pitcher before games on `date`. */
-function armFacts(person, date, joined) {
-  const rows = gameRows(person).filter((r) => r.date < date);
-  const on = (n) => rows.filter((r) => r.date === addDays(date, -n));
-  const week = [5, 4, 3, 2, 1].map((n) => {
-    const g = on(n);
-    return g.length ? g.reduce((a, r) => a + r.pitches, 0) : null;
-  });
-  const last = rows[rows.length - 1] || null;
-  const recent = rows.slice(-4);
-  const starter = recent.length > 0 && recent.filter((r) => r.start).length * 2 >= recent.length;
-  const relief = rows.filter((r) => !r.start && r.league === LEAGUE);
-  const enough = relief.length >= 3;
-  return {
-    id: person.id, name: person.fullName, hand: (person.pitchHand || {}).code || "",
-    joined: joined || null, week, last, starter,
-    restDays: last ? daysBetween(last.date, date) - 1 : null,
-    status: statusFor(week[4] || 0, week[3] || 0, week[4] !== null, week[3] !== null),
-    usual: enough ? median(relief.map((r) => r.pitches)) : null,
-    outings: relief.length,
-    saves: relief.reduce((a, r) => a + r.saves, 0),
-    holds: relief.reduce((a, r) => a + r.holds, 0),
-    idle: !joined && (!last || daysBetween(last.date, date) > RULES.idleDays),
-  };
-}
-/* Median relief pitches per game for one team, from its own pitchers' logs. */
-function usualNeed(people, teamId, date) {
-  const byGame = new Map();
-  for (const p of people) {
-    for (const r of gameRows(p)) {
-      if (r.team === teamId && r.date < date && !r.start) {
-        byGame.set(r.pk, (byGame.get(r.pk) || 0) + r.pitches);
-      }
-    }
-  }
-  return byGame.size >= 10 ? median([...byGame.values()]) : RULES.leagueNeed;
-}
-/* How many days in a row a team plays, starting on `date`. */
-function runLength(gameDates, date) {
-  let n = 0;
-  while (gameDates.has(addDays(date, n))) n += 1;
-  return n;
-}
-function teamBudget(arms, need, run) {
-  const pen = arms.filter((a) => !a.starter && !a.idle);
-  const pick = (s) => pen.filter((a) => a.status === s)
-    .sort((a, b) => b.saves + b.holds - a.saves - a.holds || a.name.localeCompare(b.name));
-  const rested = pick("rested");
-  return {
-    rested, worked: pick("worked"), down: pick("down"),
-    starters: arms.filter((a) => a.starter && !a.idle).sort((a, b) => b.restDays - a.restDays),
-    idle: arms.filter((a) => a.idle),
-    restedPitches: Math.round(rested.reduce((s, a) => s + (a.usual ?? RULES.leagueOuting), 0)),
-    need: Math.round(need), run, runNeed: Math.round(need * run),
-  };
-}
-</script>
+<script src="lidom-core.js"></script>
 
 <script>
 const API = "https://statsapi.mlb.com/api/v1/";
-const TEAMS = {
-  667: { name: "Águilas Cibaeñas", short: "Águilas", color: "#e2a900" },
-  668: { name: "Toros del Este", short: "Toros", color: "#d9661f" },
-  669: { name: "Estrellas Orientales", short: "Estrellas", color: "#1c8a4d" },
-  670: { name: "Gigantes del Cibao", short: "Gigantes", color: "#7a3f2a" },
-  671: { name: "Leones del Escogido", short: "Escogido", color: "#c8202f" },
-  672: { name: "Tigres del Licey", short: "Licey", color: "#1f5fbf" },
-};
-/* Pitchers taken in the Dec 23, 2026 reinforcement draft. MLB's rosters still listed them with
-   Toros and Gigantes on Dec 24. Delete this list once the API shows the new teams.
-   Sources: diariolibre.com and bajotecho.digital, 2026-12-23. */
-const JOINED = [
-  [669, 685377], [669, 666007], [669, 594029],
-  [672, 570488], [672, 666768], [672, 665734], [672, 673111],
-  [671, 672710], [671, 681808, "2027-01-02"], [671, 680983], [671, 594056], [671, 666802],
-  [667, 503449], [667, 672442], [667, 682274], [667, 650654], [667, 692983],
-].map(([team, id, from]) => ({ team, id, from: from || null, date: "2026-12-23" }));
 
 const TEXT = {
   en: {
@@ -308,7 +184,6 @@ const dayText = (iso, opts) => new Date(iso + "T12:00:00Z").toLocaleDateString(T
 const longDay = (iso) => { const s = dayText(iso, { weekday: "long", month: "long", day: "numeric" }); return s[0].toUpperCase() + s.slice(1); };
 const shortDay = (iso) => dayText(iso, { month: "short", day: "numeric" });
 const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/Santo_Domingo" });
-const seasonOf = (iso) => Number(iso.slice(0, 4)) - (Number(iso.slice(5, 7)) < 7 ? 1 : 0);
 
 async function get(path) {
   try {
@@ -320,29 +195,6 @@ async function get(path) {
     if (snap && snap.data[path]) { state.saved = true; return snap.data[path]; }
     throw err;
   }
-}
-async function loadSchedule(anchor) {
-  const q = `schedule?sportId=17&leagueId=${LEAGUE}&startDate=${addDays(anchor, -10)}&endDate=${addDays(anchor, 24)}` +
-    "&hydrate=venue&fields=dates,date,games,gamePk,gameDate,gameType,status,detailedState,resumedFromDate,teams,home,away,team,id,name,venue";
-  const j = await get(q);
-  return (j.dates || []).flatMap((d) => d.games.map((g) => ({
-    date: d.date, pk: g.gamePk, start: g.gameDate, state: g.status.detailedState,
-    resumed: Boolean(g.resumedFromDate), home: g.teams.home.team.id, away: g.teams.away.team.id,
-    venue: g.venue ? g.venue.name : "",
-  }))).filter((g) => TEAMS[g.home] && TEAMS[g.away] && !/Postponed|Cancel/.test(g.state));
-}
-async function loadPen(team, season) {
-  const f = "&fields=roster,person,id,position,type";
-  const [active, full] = await Promise.all(["active", "fullSeason"].map((t) =>
-    get(`teams/${team}/roster?rosterType=${t}&season=${season}${f}`)));
-  const ids = (j) => (j.roster || []).filter((x) => x.position.type === "Pitcher").map((x) => x.person.id);
-  const now = new Set(ids(active));
-  const joined = new Map(JOINED.filter((x) => x.team === team).map((x) => [x.id, x]));
-  const all = [...new Set([...now, ...ids(full), ...joined.keys()])].sort((a, b) => a - b);
-  // gameType matters: without it the API returns regular-season games only.
-  const j = await get(`people?personIds=${all.join(",")}&hydrate=stats(group=[pitching],type=[gameLog],season=${season},sportId=17,gameType=[R,L,W])` +
-    "&fields=people,id,fullName,pitchHand,code,stats,splits,date,team,league,game,gamePk,stat,numberOfPitches,gamesStarted,saves,holds");
-  return { people: j.people || [], now, joined };
 }
 function budgetFor(team, date) {
   const pen = state.pens[team];

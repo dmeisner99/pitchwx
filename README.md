@@ -216,6 +216,29 @@ numbers.
 python scripts/lidom_live.py --date 2026-12-27 --dry-run
 ```
 
+### Live page
+
+`dashboard/live.html` is the page to keep open during a game
+(https://dmeisner99.github.io/pitchwx/dashboard/live.html). For the game you pick it shows:
+
+- both pitchers: every main fastball's speed tonight, each pitch type against his season, and
+  the same light, fading and flat flags as the Slack messages;
+- the air: the latest airport METAR against a usual game at that park, and what it does to
+  each pitcher's movement compared with the air he has thrown in this season, in inches;
+- each bullpen: who is rested, worked yesterday or is likely down, without anyone already used
+  tonight.
+
+It refreshes every 15 seconds during a game and runs entirely in the viewer's browser: game
+data from the MLB Stats API and METARs from Iowa State University's Iowa Environmental
+Mesonet. The first visit reads up to 24 recent games to learn how much each pitcher's pitches
+move and keeps only the averages, in that browser. `dashboard/lidom-air.json` holds each
+game's air density, which comes from METARs; refresh it with
+`python scripts/lidom_air_norms.py --season 2026`. `dashboard/lidom-core.js` holds the rules
+both pages share.
+
+The air effect is real but small: density at LIDOM games stayed within about 3% of average
+this season, or about 0.6 inches on a pitch that moves 20.
+
 ### Bullpen budget screen
 
 `dashboard/bullpen.html` shows which relievers each LIDOM team can lean on for a given
@@ -278,7 +301,7 @@ scripts/      three_park_analysis.py, coors_check.py, reliever_sensitivity.py,
               fa_2026_figures.py, wxoba.py, movement_channel.py,
               german_case_study.py, park_case_study.py, fetch_game_details.py,
               lidom_backfill.py, lidom_movement.py, lidom_pregame.py, lidom_live.py,
-              live_rule_check.py,
+              lidom_air_norms.py, live_rule_check.py,
               match_pitches_to_metars.py
 tests/
 ```

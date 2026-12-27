@@ -18,3 +18,9 @@ All notable changes to PitchWX are documented here. Format follows
 - Added `weather/match.py` and `scripts/match_pitches_to_metars.py` to match every pitch
   in the private `pitchwx-data` repo to its preceding METAR, with primary/backup station
   fallback, raw `metar_*` fields, roof handling, and offline tests.
+- Added the LIDOM live pitch monitor (`scripts/lidom_live.py`, `lidom_live.yml`): Slack
+  messages when a pitcher's main fastball is light, fading or flat. `live_rule_check.py`
+  reproduces the MLB evidence for the rules.
+- Added `dashboard/live.html`, a page to watch during a game: both pitchers, the bullpens and
+  what the latest airport METAR does to each pitcher's movement. Shared page code moved to
+  `dashboard/lidom-core.js`; `scripts/lidom_air_norms.py` writes the air norms it uses.
