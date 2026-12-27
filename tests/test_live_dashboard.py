@@ -151,3 +151,42 @@ def test_live_page_has_no_keys_and_both_languages():
     html = PAGE.read_text(encoding="utf-8")
     assert "DEEPSEEK" not in html and "hooks.slack" not in html
     assert 'src="lidom-core.js"' in html and "Español" in html and "English" in html
+
+
+def _log(date, pk, sport, league, outs, er=0, hits=0, walks=0, strikeouts=0):
+    return {"date": date, "game": {"gamePk": pk}, "sport": {"abbreviation": sport},
+            "league": league, "stat": {"outs": outs, "earnedRuns": er, "hits": hits,
+                                       "baseOnBalls": walks, "strikeOuts": strikeouts}}
+
+
+LIDOM = {"id": 131, "name": "Liga de Beisbol Dominicano"}
+AL = {"id": 103, "name": "American League"}
+
+
+@needs_node
+def test_last_five_uses_the_latest_outings_in_any_league():
+    logs = [_log("2026-09-01", 1, "MLB", AL, 3, er=9), _log("2026-09-20", 2, "MLB", AL, 6, 1, 2),
+            _log("2026-09-25", 3, "MLB", AL, 3, 0, 1, 1, 2),
+            _log("2026-12-01", 4, "WIN", LIDOM, 3, 1, 1, 0, 1),
+            _log("2026-12-10", 5, "WIN", LIDOM, 3, 0, 0, 1, 1),
+            _log("2026-12-20", 6, "WIN", LIDOM, 0, 1, 1),
+            _log("2026-12-27", 7, "WIN", LIDOM, 3, er=5)]  # tonight does not count
+    form = run_core("lastFive(gameRows(input), '2026-12-27')", {"stats": [{"splits": logs}]})
+    # Five innings: 3 earned runs, 5 hits, 2 walks, 4 strikeouts.
+    assert form["era"] == pytest.approx(5.4)
+    assert form["whip"] == pytest.approx(1.4)
+    assert form["k9"] == pytest.approx(7.2)
+    assert form["leagues"] == {"MLB": 2, "LIDOM": 3} and form["allMlb"] is False
+
+
+@needs_node
+def test_last_five_edge_cases():
+    mlb = [_log(f"2026-09-{d:02d}", d, "MLB", AL, 3) for d in range(1, 6)]
+    form = run_core("lastFive(gameRows(input), '2026-12-27')", {"stats": [{"splits": mlb}]})
+    assert form["allMlb"] is True and form["era"] == 0
+    no_outs = {"stats": [{"splits": [_log("2026-12-20", 1, "WIN", LIDOM, 0, er=2, hits=2)]}]}
+    form = run_core("lastFive(gameRows(input), '2026-12-27')", no_outs)
+    assert (form["n"], form["era"]) == (1, None)
+    assert run_core("lastFive([], '2026-12-27')") is None
+    assert run_core("leagueLabel({name: 'Mexican League'}, {abbreviation: 'IND'})") == "LMB"
+    assert run_core("leagueLabel({name: 'International League'}, {abbreviation: 'AAA'})") == "AAA"

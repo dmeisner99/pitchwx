@@ -226,7 +226,11 @@ python scripts/lidom_live.py --date 2026-12-27 --dry-run
 - the air: the latest airport METAR against a usual game at that park, and what it does to
   each pitcher's movement compared with the air he has thrown in this season, in inches;
 - each bullpen: who is rested, worked yesterday or is likely down, without anyone already used
-  tonight.
+  tonight;
+- each pitcher's ERA, WHIP and K/9 over his last five outings in any league, with an asterisk
+  and the league when they were not all in MLB. K/9 was chosen because, across 84,061 MLB
+  outings in 2022-2026, it said more about the next outing than WHIP, walks or pitches per
+  inning. Five outings is a small sample: one bad night can double a reliever's ERA.
 
 It refreshes every 15 seconds during a game and runs entirely in the viewer's browser: game
 data from the MLB Stats API and METARs from Iowa State University's Iowa Environmental

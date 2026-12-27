@@ -29,6 +29,24 @@ function median(xs) {
   const s = [...xs].sort((a, b) => a - b), m = s.length >> 1;
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 }
+/* Short name of the league a game was in. */
+function leagueLabel(league, sport) {
+  if (league && league.id === LEAGUE) return "LIDOM";
+  const known = { "Mexican League": "LMB", "Liga Venezuela Beisbol Profesional": "LVBP", "Arizona Fall League": "AFL" };
+  return known[league && league.name] || (sport && sport.abbreviation) || (league && league.name) || "?";
+}
+/* ERA, WHIP and K/9 over a pitcher's last five outings before `date`, in any league. */
+function lastFive(rows, date) {
+  const five = rows.filter((r) => r.date < date).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0)).slice(-5);
+  if (!five.length) return null;
+  const sum = (k) => five.reduce((a, r) => a + r[k], 0), outs = sum("outs"), leagues = {};
+  for (const r of five) leagues[r.where] = (leagues[r.where] || 0) + 1;
+  return {
+    n: five.length, leagues, allMlb: five.every((r) => r.where === "MLB"),
+    era: outs ? sum("er") * 27 / outs : null, whip: outs ? (sum("hits") + sum("walks")) * 3 / outs : null,
+    k9: outs ? sum("strikeouts") * 27 / outs : null,
+  };
+}
 /* Flatten one person from the people endpoint into game rows, one per game. */
 function gameRows(person) {
   const rows = new Map();
@@ -38,7 +56,9 @@ function gameRows(person) {
       rows.set(pk, {
         pk, date: sp.date, team: sp.team && sp.team.id, league: sp.league && sp.league.id,
         pitches: s.numberOfPitches || 0, start: (s.gamesStarted || 0) > 0,
-        saves: s.saves || 0, holds: s.holds || 0,
+        saves: s.saves || 0, holds: s.holds || 0, outs: s.outs || 0, er: s.earnedRuns || 0,
+        hits: s.hits || 0, walks: s.baseOnBalls || 0, strikeouts: s.strikeOuts || 0,
+        where: leagueLabel(sp.league, sp.sport),
       });
     }
   }
@@ -127,6 +147,9 @@ const JOINED = [
 ].map(([team, id, from]) => ({ team, id, from: from || null, date: "2026-12-23" }));
 const seasonOf = (iso) => Number(iso.slice(0, 4)) - (Number(iso.slice(5, 7)) < 7 ? 1 : 0);
 
+const LOG_FIELDS = "people,id,fullName,pitchHand,code,stats,splits,date,team,league,name,sport,abbreviation,game,gamePk,stat," +
+  "numberOfPitches,gamesStarted,saves,holds,outs,earnedRuns,hits,baseOnBalls,strikeOuts";
+
 /* Each page defines get(path), which returns the Stats API's JSON. */
 async function loadSchedule(anchor) {
   const q = `schedule?sportId=17&leagueId=${LEAGUE}&startDate=${addDays(anchor, -10)}&endDate=${addDays(anchor, 24)}` +
@@ -148,7 +171,7 @@ async function loadPen(team, season) {
   const all = [...new Set([...now, ...ids(full), ...joined.keys()])].sort((a, b) => a - b);
   // gameType matters: without it the API returns regular-season games only.
   const j = await get(`people?personIds=${all.join(",")}&hydrate=stats(group=[pitching],type=[gameLog],season=${season},sportId=17,gameType=[R,L,W])` +
-    "&fields=people,id,fullName,pitchHand,code,stats,splits,date,team,league,game,gamePk,stat,numberOfPitches,gamesStarted,saves,holds");
+    "&fields=" + LOG_FIELDS);
   return { people: j.people || [], now, joined };
 }
 

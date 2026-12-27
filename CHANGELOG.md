@@ -24,3 +24,4 @@ All notable changes to PitchWX are documented here. Format follows
 - Added `dashboard/live.html`, a page to watch during a game: both pitchers, the bullpens and
   what the latest airport METAR does to each pitcher's movement. Shared page code moved to
   `dashboard/lidom-core.js`; `scripts/lidom_air_norms.py` writes the air norms it uses.
+- Live page: ERA, WHIP and K/9 over each pitcher's last five outings in any league.

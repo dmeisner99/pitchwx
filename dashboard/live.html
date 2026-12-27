@@ -130,6 +130,8 @@ const TEXT = {
     groups: { rested: "Rested", worked: "Worked yesterday", down: "Likely down", used: "Used tonight" },
     why: { worked: "20 pitches or fewer yesterday. Used again 25% of the time.", down: "Two days in a row or a heavy load. Used only 7% of the time." },
     usually: (n) => `usually ${n}`, few: "under 3 relief outings", sv: (n) => `${n} SV`, hld: (n) => `${n} HLD`,
+    lastN: (n) => n === 1 ? "Last outing" : `Last ${n}`, noOuts: "no outs recorded", notMlb: " outings, not MLB",
+    formNote: "ERA, WHIP and K/9 cover each pitcher's last five outings. *Not all MLB: LIDOM unless another league is named.",
     more: (n) => `Show ${n} more`, thArm: "Reliever", thAirArm: "Tonight's air",
     foot: "Air compares the latest airport report with the air each pitcher has thrown in this season. Denser air means more movement. It's a small effect here: a few tenths of an inch.",
     foot2: "Speed and movement flags use the last five main fastballs and rules tested on 907,626 MLB plate appearances. Game data: MLB Stats API. Weather: airport METARs through Iowa State University. All loaded by your browser.",
@@ -173,6 +175,8 @@ const TEXT = {
     groups: { rested: "Descansados", worked: "Lanzaron ayer", down: "Casi descartados", used: "Usados hoy" },
     why: { worked: "20 lanzamientos o menos ayer. Vuelven a lanzar el 25% de las veces.", down: "Dos días seguidos o mucha carga. Usados solo el 7% de las veces." },
     usually: (n) => `suele tirar ${n}`, few: "menos de 3 relevos", sv: (n) => `${n} SV`, hld: (n) => `${n} HLD`,
+    lastN: (n) => n === 1 ? "Última salida" : `Últimas ${n}`, noOuts: "sin sacar outs", notMlb: ", no MLB",
+    formNote: "Efectividad (ERA), WHIP y K/9 de las últimas cinco salidas. *No todas en MLB: LIDOM, salvo que se indique otra liga.",
     more: (n) => `Ver ${n} más`, thArm: "Relevista", thAirArm: "Aire de hoy",
     foot: "El aire compara el último reporte del aeropuerto con el aire en que cada lanzador ha tirado este año. Más densidad es más movimiento. Aquí el efecto es pequeño: unas décimas de pulgada.",
     foot2: "Las alertas usan las últimas cinco rectas principales y reglas probadas con 907,626 turnos de MLB. Datos del juego: MLB Stats API. Clima: METAR de aeropuertos a través de Iowa State University. Todo lo carga su navegador.",
@@ -181,7 +185,7 @@ const TEXT = {
 };
 
 const app = document.getElementById("app");
-const S = { lang: "en", day: null, games: [], pk: null, status: "loading", air: null, metar: {}, feeds: {}, pens: {}, season: {}, moves: {}, learned: {}, scores: {}, awake: null, open: {}, team: null };
+const S = { lang: "en", day: null, games: [], pk: null, status: "loading", air: null, metar: {}, feeds: {}, pens: {}, season: {}, moves: {}, summer: {}, learned: {}, scores: {}, awake: null, open: {}, team: null };
 try { S.lang = localStorage.getItem("lang") || (navigator.language.startsWith("es") ? "es" : "en"); } catch { /* storage off */ }
 const T = () => TEXT[S.lang];
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -234,6 +238,17 @@ async function loadSeason(ids) {
   for (const p of j.people || []) {
     S.season[p.id] = {};
     for (const sp of (p.stats || []).flatMap((b) => b.splits || [])) S.season[p.id][sp.stat.type.code] = { n: sp.stat.count, mph: sp.stat.averageSpeed };
+  }
+}
+/* MLB, minor-league and Mexican League outings, for pitchers with fewer than five this winter. */
+async function loadSummer(team) {
+  if (S.summer[team]) return;
+  S.summer[team] = {};
+  const pen = S.pens[team], short = pen.people.filter((p) => (pen.now.has(p.id) || pen.joined.has(p.id)) && gameRows(p).filter((r) => r.date < S.day).length < 5);
+  if (!short.length) return;
+  for (const where of ["sportId=1", "leagueListId=milb_all", "sportId=23"]) {
+    const j = await get(`people?personIds=${short.map((p) => p.id).join(",")}&hydrate=stats(group=[pitching],type=[gameLog],season=${seasonOf(S.day)},${where})&fields=${LOG_FIELDS}`);
+    for (const p of j.people || []) (S.summer[team][p.id] ||= []).push(...gameRows(p));
   }
 }
 /* Read recent finished games once and keep only averages per pitcher, in this browser. */
@@ -337,6 +352,20 @@ function trace(w) {
     <path d="${path}" fill="none" stroke="var(--trace)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
     <text x="${L}" y="${H - 4}">${esc(t.each(t.types[w.type]))}${ref ? ". " + t.seasonLine(ref.toFixed(1)) : ""}</text></svg>`;
 }
+/* "Last 5: 2.35 ERA, 1.04 WHIP, 9.8 K/9*", and what the asterisk stands for. */
+function formOf(pid) {
+  const person = personOf(pid);
+  if (!person) return null;
+  const f = lastFive([...gameRows(person), ...Object.values(S.summer).flatMap((t) => t[pid] || [])], S.day);
+  if (!f) return null;
+  const line = f.era === null ? T().noOuts : `${f.era.toFixed(2)} ERA, ${f.whip.toFixed(2)} WHIP, ${f.k9.toFixed(1)} K/9`;
+  const kinds = Object.entries(f.leagues).sort((a, b) => b[1] - a[1]);
+  return {
+    n: f.n, line: line + (f.allMlb ? "" : "*"), onlyLidom: kinds.length === 1 && kinds[0][0] === "LIDOM",
+    note: kinds.length === 1 ? kinds[0][0] : kinds.map(([k, n]) => `${n} ${k}`).join(", "),
+    allMlb: f.allMlb,
+  };
+}
 const personOf = (pid) => Object.values(S.pens).flatMap((p) => p.people).find((p) => p.id === pid);
 function effectOf(pid) {
   const person = personOf(pid), ob = S.metar[S.pk];
@@ -372,10 +401,11 @@ function armView(side, rows) {
       `<td>${m === null ? "" : t.inch(m.toFixed(1))}${m !== null && r.length >= 3 && expect ? `<small>${t.vsMove(signed(m - expect))}</small>` : ""}</td>` +
       `<td>${size && rho && usual ? t.inch(signed(size * (rho - usual) / S.air.ref)) : ""}</td></tr>`;
   }).join("") + "</tbody></table>" : "";
-  const e = effectOf(p.pid);
+  const e = effectOf(p.pid), form = formOf(p.pid);
   const air = e ? `<p class="say"><b>${t.effectLong[e.size][e.helps]}</b>${e.type ? `: ${t.onHis(signed(e.inches), t.types[e.type] || e.type)}` : ` (${signed(e.pct)}%)`}.</p>` : "";
   return `<section class="board arm" ${style}><p class="sub">${TEAMS[team].name}${live && up ? `, ${t.onMound}` : ""}</p>
     <h2>${esc(p.name)}</h2><p class="sub">${p.hand ? p.hand + "HP, " : ""}${t.pitches(p.pitches)}</p>
+    ${form ? `<p class="say"><b>${t.lastN(form.n)}:</b> ${form.line}</p>${form.allMlb ? "" : `<p class="sub">* ${form.note}${form.onlyLidom ? t.notMlb : ""}</p>`}` : ""}
     ${status}${trace(w)}${air}${table}${S.learned[[g.away, g.home].join("-")] === "reading" && !S.moves[p.pid] ? `<p class="sub">${t.learning}</p>` : ""}</section>`;
 }
 function airTag(pid) {
@@ -398,7 +428,9 @@ function penView(side, rows) {
   const relief = used.slice(1).reduce((s, u) => s + u.pitches, 0);
   const row = (a) => {
     const info = [a.hand && a.hand + "HP", a.usual === null ? t.few : t.usually(Math.round(a.usual)), a.saves ? t.sv(a.saves) : "", a.holds ? t.hld(a.holds) : ""].filter(Boolean).join(", ");
-    return `<tr><td><span class="who">${esc(a.name)}</span><small>${info}</small></td><td>${airTag(a.id)}</td></tr>`;
+    const form = formOf(a.id);
+    const last = form ? `<small>${form.n < 5 ? t.lastN(form.n) + ": " : ""}${form.line}${form.allMlb || form.onlyLidom ? "" : " " + form.note}</small>` : "";
+    return `<tr><td><span class="who">${esc(a.name)}</span><small>${info}</small>${last}</td><td>${airTag(a.id)}</td></tr>`;
   };
   const table = (list) => `<table><thead><tr><th scope="col">${t.thArm}</th><th scope="col">${t.thAirArm}</th></tr></thead><tbody>${list.map(row).join("")}</tbody></table>`;
   const group = (k) => {
@@ -410,6 +442,7 @@ function penView(side, rows) {
   };
   return `<section class="board pen" style="--team:${TEAMS[team].color}"><h2>${t.pen(TEAMS[team].short)}</h2>
     <p class="say">${t.left(b.rested.length, b.restedPitches)} ${t.thrown(relief, b.need)}</p>
+    <p class="sub">${t.formNote}</p>
     ${group("rested")}${group("worked")}${group("down")}
     ${used.length ? `<h3>${MARK.used}${t.groups.used} (${used.length})</h3><p class="say">${used.map((u) => `${esc(u.name)}, ${t.pitches(u.pitches)}`).join("<br>")}</p>` : ""}</section>`;
 }
@@ -442,6 +475,7 @@ async function openGame(pk) {
   await Promise.all(first);
   await loadSeason([...new Set(teams.flatMap((id) => S.pens[id].people.filter((p) => S.pens[id].now.has(p.id) || S.pens[id].joined.has(p.id)).map((p) => p.id)))]);
   render();
+  Promise.all(teams.map(loadSummer)).then(render).catch(console.warn);
   learnMoves(teams).catch(console.warn);
 }
 async function loop() {
