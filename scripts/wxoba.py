@@ -65,6 +65,8 @@ from sklearn.model_selection import GroupKFold
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fa_2026_analysis import game_air, load_metars  # noqa: E402
 
+from pitchwx.ingest.gamefeed import roof_closed_flag  # noqa: E402
+
 K = np.sqrt(0.5)
 # MLB game-feed wind direction -> (out toward CF, across toward the right-field side)
 WIND_DIR = {"Out To CF": (1, 0), "Out To LF": (K, -K), "Out To RF": (K, K),
@@ -131,7 +133,7 @@ def load(years: list[int], folders: list[Path], metar_dir: Path | None
         g = g[g.venue_id.notna()]
         g = g[g.groupby("venue_id").game_pk.transform("size") >= MIN_GAMES].copy()
         g = g.join(wind_components(g.mlb_wind))
-        g["closed"] = g.roof_closed.astype(str).str.lower().eq("true")
+        g["closed"] = roof_closed_flag(g.roof_closed)  # unknown falls back to outdoor
         g["season"] = y
         if "hc_x" not in p.columns:
             hl = find(folders, f"hit_locations_{y}.parquet")

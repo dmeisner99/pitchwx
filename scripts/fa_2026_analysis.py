@@ -45,6 +45,7 @@ import pandas as pd
 from scipy import stats
 
 from pitchwx.analysis import EXCLUDED_PITCH_TYPES, clustered_ols
+from pitchwx.ingest.gamefeed import roof_closed_flag
 from pitchwx.weather.density import density_from_metar
 from pitchwx.weather.observations import dewpoint_from_rh
 
@@ -84,8 +85,9 @@ def game_air(games: pd.DataFrame, metars: tuple | None = None) -> pd.DataFrame:
     the METAR nearest first pitch (within 90 minutes) at the park's nearest airport, or its
     backup. Under a closed roof or dome the outdoor pressure still applies but outdoor
     moisture doesn't, so those games use 50% relative humidity at the indoor temperature.
-    Games without a usable METAR fall back to standard pressure (29.92 inHg) and 50%
-    humidity. The result also carries rho_assumed: the fallback method for every game.
+    A missing or unknown roof state falls back to outdoor conditions. Games without a
+    usable METAR fall back to standard pressure (29.92 inHg) and 50% humidity. The result
+    also carries rho_assumed: the fallback method for every game.
     """
     g = games.copy()
     g["temp_f"] = pd.to_numeric(g.mlb_temp_f, errors="coerce")
@@ -110,7 +112,7 @@ def game_air(games: pd.DataFrame, metars: tuple | None = None) -> pd.DataFrame:
                 g.loc[found, "alti"] = g.loc[found, "game_pk"].map(hit.alti)
                 g.loc[found, "metar_dew_f"] = g.loc[found, "game_pk"].map(hit.dwpf)
                 g.loc[found, "air_source"] = f"metar:{col}"
-        closed = g.roof_closed.astype(str).str.lower().eq("true")
+        closed = roof_closed_flag(g.roof_closed)
         outdoor = g.air_source.str.startswith("metar") & ~closed
         # dew point can't exceed the air temperature at the park
         g.loc[outdoor, "dew_f"] = np.minimum(g.loc[outdoor, "metar_dew_f"],

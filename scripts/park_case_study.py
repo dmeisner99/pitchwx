@@ -24,7 +24,12 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from pitchwx.ingest.gamefeed import fetch_feed, game_context, pitch_times
+from pitchwx.ingest.gamefeed import (
+    fetch_feed,
+    game_context,
+    pitch_times,
+    roof_closed_flag,
+)
 from pitchwx.ingest.metar import fetch_metars
 from pitchwx.ingest.schedule import fetch_schedule
 from pitchwx.ingest.statcast import COLUMNS
@@ -121,7 +126,7 @@ def main() -> None:
         beta, se, n = ols(df[df["pitch_type"].isin(types)], cols)
         print(f"  {name:38s} {beta[1]:+.2f}% (SE {se[1]:.2f}), n={n:,}")
 
-    roof_closed = df["roof_closed"].astype("boolean").fillna(False).astype(bool)
+    roof_closed = roof_closed_flag(df["roof_closed"])  # unknown falls back to outdoor
     if roof_closed.any():
         print("\nRoof open vs. closed (same outside air; closed blocks the wind):")
         for state, part in df.groupby(roof_closed):
@@ -144,7 +149,7 @@ def main() -> None:
     ax.axvline(0, color="#bbb", lw=0.8)
     lim = np.nanmax(np.abs(by_game["density_pct"])) * 1.1
     ax.plot([-lim, lim], [-lim, lim], color="#999", ls="--", lw=1, label="Physics: 1 to 1")
-    closed = by_game["roof_closed"].astype("boolean").fillna(False).astype(bool)
+    closed = roof_closed_flag(by_game["roof_closed"])
     ax.scatter(by_game.loc[~closed, "density_pct"], by_game.loc[~closed, "move_pct"],
                s=12, color="#4a6fa5", alpha=0.7, label="Game")
     if closed.any():
